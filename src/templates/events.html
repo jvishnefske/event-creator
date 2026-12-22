@@ -27,12 +27,12 @@
 
 
   <script>
+    var dirty = false;
     $(window).on('pageshow', function(event) {
       if (dirty) {
         location.reload();
       }
     });
-    dirty=false;
 
     app.controller("dateCtrl", function($scope) {
       $scope.event_date = null;
@@ -81,8 +81,15 @@
         event.target.disabled = true;
         event.target.classList.add("disabled");
         event.stopPropagation();
-        dirty=true;
+        dirty = true;
       }
+
+      $scope.detailKey = function($event, event) {
+        if ($event.key === "Enter" || $event.key === " ") {
+          $event.preventDefault();
+          $scope.toggleDetailDisplay(event);
+        }
+      };
 
       $scope.toggleDetailDisplay = function(event) {
         $scope.showDetails = !$scope.showDetails;
@@ -129,7 +136,7 @@
       <div class="card my-1 py-0 mx-1" ng-controller = "eventCtrl"> 
       {{ confirmation_modal("cancel_[[event.Id]]", "Delete Event", "Are you sure you want to delete this event? This action is permanent and cannot be undone.", "ng-click=delete_event([[event.Id]]);", 'btn-danger', "Delete") }}
 
-        <div class="card-header bg-white d-flex flex-sm-row flex-column align-items-center py-1 px-2" ng-click="toggleDetailDisplay(event)">
+        <div class="card-header bg-white d-flex flex-sm-row flex-column align-items-center py-1 px-2" role="button" tabindex="0" aria-label="Show or hide the event details" ng-click="toggleDetailDisplay(event)" ng-keydown="detailKey($event, event)">
             <div>
               <small class="text-muted text-nowrap">[[ event["Time"] ]]</small>  
             </div>
@@ -140,7 +147,7 @@
               {% if current_user.is_authenticated %}
                 <div>
                   <a ng-if="!event['Synced']" href="/sync/[[event.Id]]" class="fas fa-sync-alt float-right btn btn-warning mx-1 py-1" ng-click="preventDoubleClick()"></a>
-                  <i ng-if="event['Synced']"  class="fas fa-check float-right mx-1 py-1 btn btn-success disabled" ng-click="$event.stopPropagation()"></i>
+                  <i ng-if="event['Synced']" class="fas fa-check float-right mx-1 py-1 btn btn-success disabled" title="Synced" ng-click="$event.stopPropagation()" ng-keydown="$event.stopPropagation()"></i>
                 </div>
                 <div>
                   <a class= "btn btn-primary py-0 fas fa-wrench mx-1 py-1" href= "/event/[[ event['Id'] ]]" ng-click="$event.stopPropagation()"></a> 

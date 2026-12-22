@@ -299,39 +299,43 @@ class Event(BaseEventTemplate):
         converted from plain text (MakeICT/event-creator#80).
         """
         parts = []
-
         if "time" not in omit:
-            start = self.start_datetime().strftime("%b %d %I:%M %p")
-            end = self.end_time().strftime("%I:%M %p")
-            parts.append(f"<b>Time:</b> {esc(start)} - {esc(end)}")
-
+            parts.append(self._time_html())
         if "instr" not in omit:
             parts.append(f"<b>Host:</b> {esc(self.host_name)}")
-
-        if all_links:
-            for ext_event in self.external_events:
-                platform = esc(ext_event.platform_name())
-                parts.append(f"<b>{platform}:</b> {link(ext_event.ext_event_url, 'link')}")
-        elif self.external_events and "reg" not in omit:
-            reg_url = self.registration_url()
-            if reg_url:
-                parts.append(f"<b>Register:</b> {link(reg_url)}")
-
+        parts.extend(self._link_html(all_links, "reg" in omit))
         if "price" not in omit:
-            for price in self.prices:
-                if price.value >= 0:
-                    parts.append(f"<b>Price:</b> {esc(price.name)} - ${price.value:.2f}")
-
-        if "age" not in omit:
-            ages = age_range_text(self.min_age, self.max_age)
-            if ages:
-                parts.append(f"<b>Ages</b>: {ages}")
-
+            parts.extend(self._price_html())
+        ages = "" if "age" in omit else age_range_text(self.min_age, self.max_age)
+        if ages:
+            parts.append(f"<b>Ages</b>: {ages}")
         if self.authorizations and "auth" not in omit:
             names = ", ".join(esc(auth.name) for auth in self.authorizations)
             parts.append(f"<b>Required Authorizations:</b> {names}")
-
         return "<br>".join(parts) + "<br><br>" + text_to_html(self.description)
+
+    def _time_html(self):
+        start = self.start_datetime().strftime("%b %d %I:%M %p")
+        end = self.end_time().strftime("%I:%M %p")
+        return f"<b>Time:</b> {esc(start)} - {esc(end)}"
+
+    def _link_html(self, all_links, omit_registration):
+        if all_links:
+            return [
+                f"<b>{esc(ext_event.platform_name())}:</b> {link(ext_event.ext_event_url, 'link')}"
+                for ext_event in self.external_events
+            ]
+        if not self.external_events or omit_registration:
+            return []
+        reg_url = self.registration_url()
+        return [f"<b>Register:</b> {link(reg_url)}"] if reg_url else []
+
+    def _price_html(self):
+        return [
+            f"<b>Price:</b> {esc(price.name)} - ${price.value:.2f}"
+            for price in self.prices
+            if price.value >= 0
+        ]
 
 
 def age_range_text(min_age, max_age):

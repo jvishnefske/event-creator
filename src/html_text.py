@@ -71,9 +71,13 @@ def linkify(text: str) -> str:
     pos = 0
     for match in _URL.finditer(text):
         url, trailing = _split_trailing(match.group(0))
-        out.append(esc(text[pos : match.start()]))
-        out.append(link(url) if safe_url(url) else esc(url))
-        out.append(esc(trailing))
+        out.extend(
+            (
+                esc(text[pos : match.start()]),
+                link(url) if safe_url(url) else esc(url),
+                esc(trailing),
+            )
+        )
         pos = match.end()
     out.append(esc(text[pos:]))
     return "".join(out)

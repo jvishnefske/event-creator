@@ -10,6 +10,11 @@ from plugins import EventPlugin
 
 logger = logging.getLogger(__name__)
 
+WEBSITE = "Website"
+USERNAME = "Username"
+API_KEY_SETTING = "API Key"
+CATEGORY_ID = "Category ID"
+
 
 class DiscoursePlugin(EventPlugin):
     def __init__(self):
@@ -17,19 +22,19 @@ class DiscoursePlugin(EventPlugin):
 
         self.options = [
             {
-                "name": "Website",
+                "name": WEBSITE,
                 "type": "text",
             },
             {
-                "name": "Username",
+                "name": USERNAME,
                 "type": "text",
             },
             {
-                "name": "API Key",
+                "name": API_KEY_SETTING,
                 "type": "text",
             },
             {
-                "name": "Category ID",
+                "name": CATEGORY_ID,
                 "type": "text",
             },
             {
@@ -38,6 +43,13 @@ class DiscoursePlugin(EventPlugin):
             },
         ]
 
+    def _client(self):
+        return DiscourseClient(
+            self.get_setting(WEBSITE),
+            api_username=self.get_setting(USERNAME),
+            api_key=self.get_setting(API_KEY_SETTING),
+        )
+
     def create_event(self, event):
         logger.debug("Discourse")
 
@@ -45,15 +57,11 @@ class DiscoursePlugin(EventPlugin):
 
         logger.debug("Connecting to API")
 
-        discourse_api = DiscourseClient(
-            self.get_setting("Website"),
-            api_username=self.get_setting("Username"),
-            api_key=self.get_setting("API Key"),
-        )
+        discourse_api = self._client()
 
         logger.debug("Creating post")
         title = f"Event Updates for {event.start_date.strftime('%B %Y')}"
-        category = self.get_setting("Category ID")
+        category = self.get_setting(CATEGORY_ID)
         month = f"{event.start_date.month}-{event.start_date.year}"
         topic_ext_id = f"{category}_event_updates_{month}"
         topic_id = None
@@ -69,14 +77,14 @@ class DiscoursePlugin(EventPlugin):
             monthly_topic_description = f"Event updates for {event.start_date.strftime('%B %Y')}"
             post = discourse_api.create_post(
                 content=monthly_topic_description,
-                category_id=int(self.get_setting("Category ID")),
+                category_id=int(self.get_setting(CATEGORY_ID)),
                 external_id=topic_ext_id,
                 title=title,
             )
             topic_id = post["topic_id"]
         post = discourse_api.create_post(content=description, topic_id=topic_id)
 
-        post_url = f"{self.get_setting('Website').rstrip('/')}/p/{post['id']}"
+        post_url = f"{self.get_setting(WEBSITE).rstrip('/')}/p/{post['id']}"
 
         return (post["id"], post_url)
 
@@ -92,11 +100,7 @@ class DiscoursePlugin(EventPlugin):
 
         logger.debug("Connecting to API")
 
-        discourse_api = DiscourseClient(
-            self.get_setting("Website"),
-            api_username=self.get_setting("Username"),
-            api_key=self.get_setting("API Key"),
-        )
+        discourse_api = self._client()
 
         logger.debug("Deleting post")
 
@@ -118,7 +122,7 @@ class DiscoursePlugin(EventPlugin):
                     discourse_api.delete_topic(topic_id=topic_id)
                     logger.info("Deleted %s from Discourse", event.id)
             except DiscourseClientError:
-                logger.error("Could not delete %s from Discourse", event.id)
+                logger.exception("Could not delete %s from Discourse", event.id)
 
 
 def load():

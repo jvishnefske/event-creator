@@ -14,6 +14,9 @@ from dateutil.parser import parse
 from main import app, db
 from models import Authorization, EventTemplate, EventType, Platform, Price, Resource, Tag
 
+# v2 resource names that were renamed in the database.
+RESOURCE_RENAMES = {"Classroom": "Classroom 3"}
+
 
 class JsonTemplate:
     """An event template in the v2 desktop app's JSON format."""
@@ -50,69 +53,68 @@ class JsonTemplate:
         with open(path, encoding="utf-8") as json_file:
             data = json.load(json_file)
 
-            self.event_type = EventType._class
-            self.title = data.get("title", "")
-            self.description = data.get("description", "")
-            self.host_email = data.get("instructorEmail", "")
-            self.host_name = data.get("instructorName", "")
-            self.location = data.get("location", "")
-            self.registration_limit = data.get("registrationLimit", "")
+        self.title = data.get("title", "")
+        self.description = data.get("description", "")
+        self.host_email = data.get("instructorEmail", "")
+        self.host_name = data.get("instructorName", "")
+        self.location = data.get("location", "")
+        self.registration_limit = data.get("registrationLimit", "")
+        self._read_times(data, path)
+        self.min_age = data.get("minimumAge", 0)
+        self.max_age = data.get("maximumAge", 0)
+        self.event_type = EventType._class
+        self.image_file = "default.jpg"
 
-            start = data.get("startTime", "")
-            stop = data.get("stopTime", "")
-            if not (self.is_not_blank(start) and self.is_not_blank(stop)):
-                raise ValueError(f"{path}: startTime and stopTime are required")
-            self.start_time = parse(start, fuzzy=True)
-            self.end_time = parse(stop, fuzzy=True)
+        # linked tables
+        self.price_list = data.get("prices", [])
+        self._read_tags(data.get("tags", []))
+        self.platforms = Platform.query.all()
+        self.authorizations = [
+            Authorization.query.filter_by(name=auth).first() for auth in self.req_auths
+        ]
+        self.resources = self._lookup_resources(self.calendar_resources)
+        self.prices = [self._make_price(price) for price in self.price_list]
+        folder = path.split("/")[-2]
+        self.tags = [Tag.query.filter_by(name=folder).first() or Tag(name=folder)]
 
-            self.duration = self.end_time - self.start_time
-            self.start_time = self.start_time.time()
+    def _read_times(self, data, path):
+        start = data.get("startTime", "")
+        stop = data.get("stopTime", "")
+        if not (self.is_not_blank(start) and self.is_not_blank(stop)):
+            raise ValueError(f"{path}: startTime and stopTime are required")
+        start_time = parse(start, fuzzy=True)
+        self.end_time = parse(stop, fuzzy=True)
+        self.duration = self.end_time - start_time
+        self.start_time = start_time.time()
 
-            self.min_age = data.get("minimumAge", 0)
-            self.max_age = data.get("maximumAge", 0)
-            self.event_type = EventType._class
-            self.image_file = "default.jpg"
-
-            # linked tables
-            self.price_list = data.get("prices", [])
-
-            taglist = data.get("tags", [])
-
-            self.req_auths = []
-            self.calendar_resources = []
-
-            for tags in taglist:
-                if tags == "Required auth's":
-                    self.req_auths = taglist[tags]
-                elif tags == "Resources":
-                    for r in taglist[tags]:
-                        if r[0:11] == "Makerspace ":
-                            r = r[11:]
-                        self.calendar_resources.append(r)
-
-            self.platforms = Platform.query.all()
-            self.authorizations = [
-                Authorization.query.filter_by(name=auth).first() for auth in self.req_auths
-            ]
-            self.resources = []
-            for res in self.calendar_resources:
-                if res == "Classroom":
-                    res = "Classroom 3"
-                db_res = Resource.query.filter_by(name=res).first()
-                if db_res:
-                    self.resources.append(db_res)
-            self.prices = [
-                Price(
-                    name=price["name"],
-                    description=price["description"],
-                    value=price["price"],
-                    availability=price["availability"][0] if price["availability"] else "",
+    def _read_tags(self, taglist):
+        self.req_auths = []
+        self.calendar_resources = []
+        for tag in taglist:
+            if tag == "Required auth's":
+                self.req_auths = taglist[tag]
+            elif tag == "Resources":
+                self.calendar_resources.extend(
+                    name.removeprefix("Makerspace ") for name in taglist[tag]
                 )
-                for price in self.price_list
-            ]
-            self.tags = [Tag.query.filter_by(name=path.split("/")[-2]).first()]
-            if not self.tags[0]:
-                self.tags = [Tag(name=path.split("/")[-2])]
+
+    @staticmethod
+    def _lookup_resources(names):
+        resources = []
+        for name in names:
+            db_res = Resource.query.filter_by(name=RESOURCE_RENAMES.get(name, name)).first()
+            if db_res:
+                resources.append(db_res)
+        return resources
+
+    @staticmethod
+    def _make_price(price):
+        return Price(
+            name=price["name"],
+            description=price["description"],
+            value=price["price"],
+            availability=price["availability"][0] if price["availability"] else "",
+        )
 
     def print_template(self):
         for field in self.fields_names:

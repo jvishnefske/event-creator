@@ -44,8 +44,9 @@ class IsoDurationTest(unittest.TestCase):
         for delta, expected in cases.items():
             with self.subTest(delta=delta):
                 self.assertEqual(meetup.iso_duration(delta), expected)
+        negative = td(minutes=-1)
         with self.assertRaises(ValueError):
-            meetup.iso_duration(td(minutes=-1))
+            meetup.iso_duration(negative)
 
 
 class PluginNamesTest(unittest.TestCase):

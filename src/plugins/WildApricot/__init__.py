@@ -11,6 +11,7 @@ from plugins import EventPlugin
 logger = logging.getLogger(__name__)
 
 DEFAULT_SITE_HOST = "makeict.wildapricot.org"
+API_KEY_SETTING = "API Key"
 
 
 def group_labels(contact):
@@ -26,13 +27,19 @@ class WildApricotPlugin(EventPlugin):
         super().__init__("WildApricot")
 
         self.options = [
-            {"name": "API Key", "type": "text"},
+            {"name": API_KEY_SETTING, "type": "text"},
             {"name": "Level IDs for members", "type": "text"},
             {"name": "Registration URL format", "type": "text"},
             {"name": "Use this as registration URL", "type": "yesno"},
             {"name": "Enable group-based authorizations", "type": "yesno"},
         ]
         self.api = self._client()
+
+    def _api_key(self):
+        return self.get_setting(API_KEY_SETTING)
+
+    def _authenticate(self):
+        self.api.authenticate_with_apikey(self._api_key())
 
     def _site_host(self):
         return self.get_setting("Site host", DEFAULT_SITE_HOST)
@@ -53,7 +60,7 @@ class WildApricotPlugin(EventPlugin):
         try:
             return self._client(with_credentials=True).authenticate_contact(username, password)
         except urllib.error.HTTPError as err:
-            logger.error("Error validating user: HTTP %s", err.code)
+            logger.exception("Error validating user: HTTP %s", err.code)
             return False
 
     def get_oauth_url(self, redirect_uri, state=""):
@@ -69,7 +76,7 @@ class WildApricotPlugin(EventPlugin):
 
         api = self._client(with_credentials=True)
         try:
-            api.authenticate_with_apikey(self.get_setting("API Key"))
+            api.authenticate_with_apikey(self._api_key())
             contact = api.get_contact_by_email(username)
         except urllib.error.HTTPError as err:
             logger.warning("HTTP %s while loading Wild Apricot user", err.code)
@@ -159,7 +166,7 @@ class WildApricotPlugin(EventPlugin):
             )
 
     def create_event(self, event):
-        self.api.authenticate_with_apikey(self.get_setting("API Key"))
+        self._authenticate()
         event_id = self.api.execute_request("Events", self._build_event(event))
         for rsvp in self._build_rsvps(event, event_id):
             logger.debug("Adding registration type: %s", rsvp["Name"])
@@ -191,7 +198,7 @@ class WildApricotPlugin(EventPlugin):
                 self.api.execute_request(f"EventRegistrationTypes/{rtype['Id']}", method="DELETE")
 
     def update_event(self, event):
-        self.api.authenticate_with_apikey(self.get_setting("API Key"))
+        self._authenticate()
         wa_event_id = None
         for ext in event.external_events:
             if ext.platform_name() == self.name:
@@ -210,7 +217,7 @@ class WildApricotPlugin(EventPlugin):
         return (wa_event_id, self._registration_url(wa_event_id))
 
     def delete_event(self, event):
-        self.api.authenticate_with_apikey(self.get_setting("API Key"))
+        self._authenticate()
         wa_event_id = event.get_external_event_by_platform_name(self.name).ext_event_id
         self.api.delete_event(wa_event_id)
 

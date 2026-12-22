@@ -25,7 +25,8 @@ log() { printf '%s\n' "event-creator-pull: $*" >&2; }
 
 # Optional root-owned KEY=value overrides (e.g. for a fork); never executed.
 read_overrides() {
-    [ -r "$1" ] || return 0
+    overrides_file=$1
+    [ -r "$overrides_file" ] || return 0
     while IFS='=' read -r key value; do
         case "$key" in
             SIGNER_ISSUER) SIGNER_ISSUER=$value ;;
@@ -34,32 +35,35 @@ read_overrides() {
             DEPLOY_REPO) DEPLOY_REPO=$value ;;
             *) ;;
         esac
-    done < "$1"
+    done < "$overrides_file"
 }
 read_overrides "$CONF_DIR/event-creator-identity.env"
 
 check_digest() {
-    case "$1" in
+    digest=$1
+    case "$digest" in
         sha256:*) ;;
-        *) log "unexpected digest: $1"; exit 1 ;;
+        *) log "unexpected digest: $digest"; exit 1 ;;
     esac
-    hex=${1#sha256:}
+    hex=${digest#sha256:}
     if [ "${#hex}" -ne 64 ] || [ -n "$(printf '%s' "$hex" | tr -d '0-9a-f')" ]; then
-        log "malformed digest: $1"
+        log "malformed digest: $digest"
         exit 1
     fi
 }
 
 verify() {
+    reference=$1
     cosign verify \
         --certificate-oidc-issuer "$SIGNER_ISSUER" \
         --certificate-identity "$SIGNER_IDENTITY" \
-        "$1" > /dev/null
+        "$reference" > /dev/null
 }
 
 check_repo() {
-    if [ -n "$(printf '%s' "$1" | tr -d 'a-z0-9./_-')" ]; then
-        log "unexpected repository name: $1"
+    repository=$1
+    if [ -n "$(printf '%s' "$repository" | tr -d 'a-z0-9./_-')" ]; then
+        log "unexpected repository name: $repository"
         exit 1
     fi
 }

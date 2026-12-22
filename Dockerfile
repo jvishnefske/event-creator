@@ -6,7 +6,7 @@ FROM python:3.12-slim AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 COPY requirements.txt /tmp/requirements.txt
 RUN python -m venv /opt/venv \
- && /opt/venv/bin/pip install --require-hashes --no-deps -r /tmp/requirements.txt
+ && /opt/venv/bin/pip install --require-hashes --no-deps --only-binary ':all:' -r /tmp/requirements.txt
 
 FROM python:3.12-slim
 LABEL org.opencontainers.image.source="https://github.com/jvishnefske/event-creator" \
