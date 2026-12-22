@@ -58,7 +58,16 @@
       });
 
       $scope.delete_event = function(event_id) {
-         window.location.href = '/delete/' + event_id
+        var form = document.createElement('form');
+        form.method = 'POST';
+        form.action = '/delete/' + encodeURIComponent(event_id);
+        var token = document.createElement('input');
+        token.type = 'hidden';
+        token.name = 'csrf_token';
+        token.value = '{{ csrf_token() }}';
+        form.appendChild(token);
+        document.body.appendChild(form);
+        form.submit();
       };
 
       $scope.showDeleteModal = function(event_id, $event) {
@@ -101,7 +110,7 @@
 {% endblock head %}
 
 {% block content %}
-  <body ng-app="app" ng-init="events = {{ events }}">
+  <body ng-app="app" ng-init='events = {{ events|tojson }}'>
   <!-- [[ events ]] -->
   <div class="row my-2 py-0"> 
     <div class="col">

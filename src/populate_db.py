@@ -1,88 +1,83 @@
-import os
+"""Create/upgrade the database schema and seed reference data.
+
+Run from this directory: ``python populate_db.py`` (the container image runs
+it before starting gunicorn). Safe to run repeatedly.
+"""
+
+from __future__ import annotations
+
 import json
+import logging
 
-from main import db, loadedPlugins
-from models import EventTemplate, Authorization, Platform, Resource
-from config import settings
+from flask_migrate import upgrade
+
 import plugins
+from config import settings
+from main import app, db, loaded_plugins
+from models import Authorization, EventTemplate, Platform, Resource
+from plugins.WildApricot.wildapricot_api import WaApiClient
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TEMPLATE_ID = 1
 
 
-def populate_auths():
-    auth_map = {'Woodshop': 416232,
-                'Metalshop': 416231,
-                'Forge': 420386,
-                'LaserCutter': 416230,
-                'Mig welding': 420387,
-                'Tig welding': 420388,
-                'Stick welding': 420389,
-                'Manual mill': 420390,
-                'Plasma': 420391,
-                'Metal lathes': 420392,
-                'CNC Plasma': 420393,
-                'Intro Tormach': 420394,
-                'Full Tormach': 420395}
-
-    for auth in auth_map:
-        if not Authorization.query.filter_by(name=auth).first():
-            print(f"Adding new authorization: {auth}")
-            a = Authorization(name=auth, wa_group_id=auth_map[auth])
-            db.session.add(a)
-            db.session.commit()
+def populate_auths() -> None:
+    for name, group_id in WaApiClient.AUTHORIZATION_GROUPS.items():
+        if not Authorization.query.filter_by(name=name).first():
+            logger.info("Adding new authorization: %s", name)
+            db.session.add(Authorization(name=name, wa_group_id=group_id))
+    db.session.commit()
 
 
-def populate_platforms():
-    event_plugins = [plugin for plugin in loadedPlugins
-                     if isinstance(loadedPlugins[plugin], plugins.EventPlugin)]
+def populate_platforms() -> None:
+    for name, plugin in loaded_plugins.items():
+        if (
+            isinstance(plugin, plugins.EventPlugin)
+            and not Platform.query.filter_by(name=name).first()
+        ):
+            logger.info("Adding new platform: %s", name)
+            db.session.add(Platform(name=name))
+    db.session.commit()
 
-    for plugin in event_plugins:
-        if not Platform.query.filter_by(name=plugin).first():
-            print(f"Adding new platform: {plugin}")
-            new_platform = Platform(name=plugin)
-            db.session.add(new_platform)
-            db.session.commit()
 
-
-def populate_resources():
-    resourceJSON = settings.get('plugin-GoogleCalendar', 'Resources')
-    resources = json.loads(resourceJSON)
-    # print(resources)
+def populate_resources() -> None:
+    resources = json.loads(settings.get("plugin-GoogleCalendar", "Resources") or "[]")
     for res in resources:
-        # print(res)
-        existing_resource = Resource.query.filter_by(email=res['resourceEmail']).first()
-        if not existing_resource:
-            print(f"Adding new resource: {res['resourceName']}")
-            new_resource = Resource(name=res['resourceName'], email=res['resourceEmail'], capacity=res.get("capacity"))
-            db.session.add(new_resource)
-            db.session.commit()
+        existing = Resource.query.filter_by(email=res["resourceEmail"]).first()
+        if existing is None:
+            logger.info("Adding new resource: %s", res["resourceName"])
+            existing = Resource(email=res["resourceEmail"])
         else:
-            print(f"Updating resource: {res['resourceName']}")
-            existing_resource.name = res["resourceName"]
-            existing_resource.capacity = res.get("capacity")
-            db.session.add(existing_resource)
-            db.session.commit()
+            logger.info("Updating resource: %s", res["resourceName"])
+        existing.name = res["resourceName"]
+        existing.capacity = res.get("capacity")
+        db.session.add(existing)
+    db.session.commit()
 
-def create_default_template():
-    if not EventTemplate.query.get(1):
-        default = EventTemplate()
-        default.id = 1
-        default.title = "Default Template"
-        default.description = "This automatically generated default template can be edited and saved to fit your needs."
+
+def create_default_template() -> None:
+    if db.session.get(EventTemplate, DEFAULT_TEMPLATE_ID) is None:
+        default = EventTemplate(
+            id=DEFAULT_TEMPLATE_ID,
+            title="Default Template",
+            description=(
+                "This automatically generated default template can be edited and saved "
+                "to fit your needs."
+            ),
+        )
         db.session.add(default)
         db.session.commit()
 
 
-# if os.path.exists('migrations/'):
-#     os.system('rm -r migrations/versions/*')
-# else:
-#     os.system('flask db init')
-# if os.path.exists('site.db'):
-#     os.system('rm site.db')
+def main() -> None:
+    with app.app_context():
+        upgrade()
+        populate_auths()
+        populate_platforms()
+        populate_resources()
+        create_default_template()
 
 
-# os.system('flask db migrate')
-os.system('flask db upgrade')
-
-populate_auths()
-populate_platforms()
-populate_resources()
-create_default_template()
+if __name__ == "__main__":
+    main()

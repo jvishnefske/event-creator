@@ -1,95 +1,74 @@
-# -*- coding: utf-8 -*-
+"""Plugin loading and the base classes plugins derive from.
 
+Plugins live in sub-packages of this package. Which ones load, and in what
+order, comes from the ``Plugin priority`` setting of the ``[General]``
+section (a comma-separated list such as ``WildApricot,GoogleCalendar``).
+"""
+
+from __future__ import annotations
+
+import importlib
 import logging
-import os
+from pathlib import Path
 
-from config import settings, save
-
-import plugins
-
-from importlib.machinery import SourceFileLoader
-
-loaded = {}
+from config import save, settings
 
 logger = logging.getLogger(__name__)
 
-def loadAllFromPath(base='plugins'):
-    global loaded
-    pluginDirs = []
-    for p in os.listdir(base):
-        if p[:2] != '__' and os.path.isdir(os.path.join(base, p)):
-            pluginDirs.append(p)
+PLUGIN_DIR = Path(__file__).resolve().parent
 
-    leftover = len(pluginDirs) + 1  # add 1 to make sure it's ran at least once
-    while len(pluginDirs) > 0 and len(pluginDirs) != leftover:
-        leftover = len(pluginDirs)
-        modules = {}
-        enabled_plugins = settings.get('General', 'Plugin priority').split(',')
-        # print("enabled:", enabled_plugins)
+loaded: dict[str, Plugin] = {}
 
-        # for p in list(pluginDirs):
-        for p in enabled_plugins:
-            logging.debug('Loading plugin module: %s...' % p)
-            # print('Loading plugin module: %s...' % p)
-            path = os.path.join(base, p)
-            source_file = SourceFileLoader("plugins.%s" % p,
-                                           os.path.join(path, "__init__.py"))
-            mod = source_file.load_module()
-            modules[p] = mod
-            plugins.__dict__[p] = mod
-            # pluginDirs.remove(p)
 
-        # print(modules.items())
-        for name, mod in modules.items():
-            if name in enabled_plugins:
-                logging.debug('Initializing plugin: %s...' % name)
-                plugin = mod.load()
-                loaded[plugin.name] = plugin
-            else:
-                logging.debug('Skipping disabled plugin: %s...' % name)
+def enabled_plugin_names(priority: str) -> list[str]:
+    """Plugin package names from a ``Plugin priority`` value, in order.
 
-    # if len(pluginDirs) > 0:
-    #     logging.error('Failed to load plugin modules: %s' % pluginDirs)
+    Blank entries are skipped and duplicates dropped. Raises ValueError for a
+    name that is not an existing plugin package.
+    """
+    names: list[str] = []
+    for raw in priority.split(","):
+        name = raw.strip()
+        if not name or name in names:
+            continue
+        if not name.isidentifier() or not (PLUGIN_DIR / name / "__init__.py").is_file():
+            raise ValueError(f"unknown plugin {name!r} in Plugin priority")
+        names.append(name)
+    return names
 
-    global loadedPlugins
-    loadedPlugins = enabled_plugins
 
+def load_all_from_path() -> dict[str, Plugin]:
+    """Import and initialise every enabled plugin, in priority order."""
+    loaded.clear()
+    for name in enabled_plugin_names(settings.get("General", "Plugin priority")):
+        logger.debug("Loading plugin %s", name)
+        module = importlib.import_module(f"{__name__}.{name}")
+        plugin = module.load()
+        loaded[plugin.name] = plugin
     return loaded
 
 
-class Plugin():
-    def __init__(self, name):
+class Plugin:
+    def __init__(self, name: str) -> None:
         self.name = name
 
-    def getSetting(self, setting, default=''):
-        value = settings.get('plugin-' + self.name, setting)
-        #value = settings['plugin-%s/%s' % (self.name, setting)]
-        if value == '':
-            value = default
+    def get_setting(self, setting: str, default: str = "") -> str:
+        return settings.get("plugin-" + self.name, setting) or default
 
-        return value
+    def get_general_setting(self, setting: str, default: str = "") -> str:
+        return settings.get("General", setting) or default
 
-    def getGeneralSetting(self, setting, default=''):
-        value = settings.get('General', setting)
-        #value = settings['plugin-%s/%s' % (self.name, setting)]
-        if value == '':
-            value = default
+    def save_setting(self, setting: str, value: str) -> None:
+        save("plugin-" + self.name, setting, value)
 
-        return value
-
-    def saveSetting(self, setting, value):
-        # settings['plugin-%s/%s' % (self.name, setting)]: value
-        save('plugin-' + self.name, setting, value)
-
-    def prepare(self, callback=None):
+    def prepare(self, callback=None) -> None:
         if callback:
             callback()
 
 
 class EventPlugin(Plugin):
-    def __init__(self, name):
-        super().__init__(name)
+    """A plugin that publishes events (create_event/update_event/delete_event)."""
 
 
-class DependencyMissingException(Exception):
+class DependencyMissingError(Exception):
     pass

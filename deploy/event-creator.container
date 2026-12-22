@@ -1,0 +1,35 @@
+# Podman quadlet for event-creator. pull.sh installs it into
+# /etc/containers/systemd/ with Image= rewritten to the digest whose cosign
+# signature it has just verified.
+[Unit]
+Description=MakeICT event creator
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=event-creator
+Image=ghcr.io/jvishnefske/event-creator:main
+# Not AutoUpdate=registry: podman auto-update would pull and run a new :main
+# without the signer-identity check pull.sh performs (see README.md).
+Pull=never
+EnvironmentFile=/etc/makeict/event-creator.env
+Volume=/etc/makeict/event-creator/settings.ini:/etc/event-creator/settings.ini:ro,Z
+Volume=event-creator-data:/var/lib/event-creator:U,Z
+PublishPort=127.0.0.1:8000:8000
+User=10001
+Group=10001
+UserNS=auto
+ReadOnly=true
+ReadOnlyTmpfs=true
+NoNewPrivileges=true
+DropCapability=ALL
+HealthCmd=/opt/venv/bin/python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/calendar', timeout=5)"
+HealthInterval=60s
+HealthOnFailure=kill
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target

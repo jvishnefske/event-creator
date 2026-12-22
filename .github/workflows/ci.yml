@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install locked dependencies
+        run: python -m pip install --require-hashes -r requirements.txt -r requirements-dev.txt
+      - name: Ruff
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Bandit
+        run: bandit -q -r src tests fuzz -x src/plugins/WildApricot/wildapricot_api
+      - name: ShellCheck
+        run: shellcheck docker-entrypoint.sh deploy/pull.sh
+      - name: Import and start the app
+        env:
+          EVENT_CREATOR_SETTINGS: ${{ github.workspace }}/settings.example.ini
+          EVENT_CREATOR__DATABASE__URL: sqlite:////tmp/ci-site.db
+          EVENT_CREATOR_STATE: /tmp/ci-state.ini
+        working-directory: src
+        run: |
+          EVENT_CREATOR__GENERAL__SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          export EVENT_CREATOR__GENERAL__SECRET_KEY
+          python -c "import main; print(sorted(main.loaded_plugins))"
+          python populate_db.py
+          FLASK_APP=main.py flask db check
+      - name: Tests
+        run: python -m pytest -q
+      - name: Dependency audit
+        run: pip-audit --disable-pip -r requirements.txt -r requirements-dev.txt -r requirements-fuzz.txt
+
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Build image
+        run: docker build --pull -t event-creator:ci .
+      - name: Smoke test as the image's non-root user
+        run: |
+          key="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          docker run -d --name ec --read-only --tmpfs /tmp --cap-drop ALL \
+            --security-opt no-new-privileges -p 127.0.0.1:8000:8000 \
+            -e EVENT_CREATOR__GENERAL__SECRET_KEY="$key" \
+            -e "EVENT_CREATOR__GENERAL__PLUGIN_PRIORITY=WildApricot,Discourse" \
+            -e EVENT_CREATOR__DATABASE__URL=sqlite:////var/lib/event-creator/site.db \
+            event-creator:ci
+          for _ in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:8000/calendar; then break; fi
+            sleep 2
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:8000/events
+          test "$(docker exec ec id -u)" = 10001
+          docker logs ec
+          docker rm -f ec

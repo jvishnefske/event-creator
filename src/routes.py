@@ -1,293 +1,314 @@
+"""Web pages: calendar, event list, create/edit events and templates."""
+
+from __future__ import annotations
+
 import datetime
-from dateutil.parser import parse
-from urllib.request import Request, urlopen
-from urllib.error import URLError, HTTPError
-import json
 
-from flask_navbar import Nav
-from flask_navbar.elements import Navbar, View
-from flask import render_template, url_for, flash, redirect, request, session
-from flask_login import login_user, logout_user, current_user, login_required
+from flask import (
+    abort,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    url_for,
+)
+from flask_login import login_required
 
-from config import settings
-from main import app, db, loadedPlugins
+from event_sync import MissingExternalEventError, delete_event_everywhere, sync_event, sync_events
 from forms import EventForm
-from models import Event, EventStatus, EventType, EventTemplate
-from models import Authorization, Price, Platform, Resource, Tag
-from event_sync import SyncEvent, SyncEvents, DeleteEvent, MissingExternalEventError
-from utils import fix_filename, save_picture
+from main import app, db
+from models import (
+    Authorization,
+    Event,
+    EventStatus,
+    EventTemplate,
+    EventType,
+    Platform,
+    Price,
+    Resource,
+    Tag,
+)
+from populate_db import DEFAULT_TEMPLATE_ID, create_default_template
+from request_parsing import parse_range_date
+from utils import save_picture, stored_name, upload_dir
 
-nav = Nav()
-nav.init_app(app)
+CREATE_EVENT_TEMPLATE = "create_event.html"
+SAVE_TEMPLATE_ACTIONS = ("save_template", "save_copy_template")
 
 
-@nav.navigation()
-def top_nav():
-    items = [View('Home', 'home'),
-             View('Create Event', 'create_event'),
-             View('Events', 'upcoming_events'),
-             View('Calendar', 'calendar')]
+def utc_today() -> datetime.date:
+    return datetime.datetime.now(datetime.UTC).date()
 
-    if current_user.is_authenticated :
-        items.append(View('Log Out', 'logout'))
-    else:
-        items.append(View('Log In', 'login'))
-    return Navbar('', *items)
+
+@app.after_request
+def security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
 
 
 @app.route("/")
 @app.route("/home")
 def home():
-    return render_template('calendar.html', title='Home')
+    return render_template("calendar.html", title="Home")
 
 
-def populate_select_boxes(event_form):
+@app.route("/event_images/<path:filename>")
+def event_image(filename: str):
+    return send_from_directory(upload_dir(), filename)
+
+
+def populate_select_boxes(event_form: EventForm) -> None:
     event_form.eventType.choices = [(t.name, t.name) for t in EventType]
     event_form.eventStatus.choices = [(s.name, s.name) for s in EventStatus]
     event_form.eventTag.choices = [(t.name, t.name) for t in Tag.query.all()]
-    event_form.authorizations.choices = sorted([(a.name, a.name) for a in Authorization.query.all()])
-    event_form.platforms.choices = sorted([(p.name, p.name) for p in Platform.query.all()])
-    event_form.resources.choices = sorted([(r.name, f"{r.name} - ({r.capacity})") for r in Resource.query.all()])
+    event_form.authorizations.choices = sorted((a.name, a.name) for a in Authorization.query.all())
+    event_form.platforms.choices = sorted((p.name, p.name) for p in Platform.query.all())
+    event_form.resources.choices = sorted(
+        (r.name, f"{r.name} - ({r.capacity})") for r in Resource.query.all()
+    )
 
 
-def set_select_box_defaults(event, form):
+def set_select_box_defaults(event, form: EventForm) -> None:
     if event.authorizations:
         form.authorizations.default = [auth.name for auth in event.authorizations]
     if event.resources:
         form.resources.default = [res.name for res in event.resources]
     form.platforms.default = [plat.name for plat in event.platforms]
 
-def update_event_details(event, event_form):
-    details = event_form.collectEventDetails()
-    details["authorizations"] = [Authorization.query.filter_by(name=auth).first()
-                                 for auth in details["authorizations"]]
-    details["platforms"] = [Platform.query.filter_by(name=plat).first()
-                            for plat in details["platforms"]]
-    details["resources"] = [Resource.query.filter_by(name=res).first()
-                            for res in details["resources"]]
-    details["tags"] = [Tag.query.filter_by(name=tag).first()
-                       for tag in details["tags"]]
-    details["prices"] = [Price(name=price['name'],
-                         description=price['description'],
-                         value=price['price'],
-                         availability=price['availability'][0])
-                         for price in details['prices']]
-    if event_form.image_file.data:
-        details["image_file"] = fix_filename(event_form.image_file.data.filename)
 
-    for attribute in details:
-        try:
-            getattr(event, attribute)
-        except AttributeError:
-            pass
-        setattr(event, attribute, details[attribute])
+def _by_name(model, names):
+    """Rows of ``model`` with those names; unknown or blank names are skipped."""
+    rows = (model.query.filter_by(name=name).first() for name in names if name)
+    return [row for row in rows if row is not None]
 
 
-@app.route('/create_event', methods=['GET', 'POST'],
-           defaults={'template_id': None}, strict_slashes=False)
-@app.route("/create_event/<template_id>", methods=['GET', 'POST'])
+def update_event_details(event, event_form: EventForm) -> None:
+    details = event_form.collect_event_details()
+    details["authorizations"] = _by_name(Authorization, details["authorizations"])
+    details["platforms"] = _by_name(Platform, details["platforms"])
+    details["resources"] = _by_name(Resource, details["resources"])
+    details["tags"] = _by_name(Tag, details["tags"])
+    details["prices"] = [
+        Price(
+            name=price["name"],
+            description=price["description"],
+            value=price["price"],
+            availability=price["availability"][0],
+        )
+        for price in details["prices"]
+    ]
+    upload = event_form.image_file.data
+    if upload and not isinstance(upload, str):
+        details["image_file"] = stored_name(upload.filename)
+    else:
+        details.pop("image_file", None)
+    for attribute, value in details.items():
+        setattr(event, attribute, value)
+
+
+def _get_or_404(model, object_id):
+    try:
+        key = int(object_id)
+    except (TypeError, ValueError):
+        abort(404)
+    obj = db.session.get(model, key)
+    if obj is None:
+        abort(404)
+    return obj
+
+
+def _template_or_default(template_id) -> EventTemplate:
+    if (
+        str(template_id) == str(DEFAULT_TEMPLATE_ID)
+        and db.session.get(EventTemplate, DEFAULT_TEMPLATE_ID) is None
+    ):
+        # Someone deleted the default template; bring it back.
+        create_default_template()
+    return _get_or_404(EventTemplate, template_id)
+
+
+def _render_create(form: EventForm, template: EventTemplate):
+    return render_template(CREATE_EVENT_TEMPLATE, title="Create Event", form=form, event=template)
+
+
+def _save_template(form: EventForm, event_template: EventTemplate, action: str):
+    if action == "save_copy_template":
+        event_template = EventTemplate()
+    update_event_details(event_template, form)
+    save_picture(form.image_file.data)
+    event_template.update()
+    flash(f"{event_template.title} [{event_template.host_name}]  saved!", "success")
+    return redirect(url_for("create_event", template_id=event_template.id))
+
+
+def _create_from_form(form: EventForm):
+    event = Event()
+    update_event_details(event, form)
+    save_picture(form.image_file.data)
+    db.session.add(event)
+    db.session.commit()
+    flash(f"Class created for {form.eventTitle.data}!", "success")
+    return redirect(url_for("upcoming_events"))
+
+
+@app.route("/create_event", methods=["GET"], strict_slashes=False)
+@login_required
+def create_event_default():
+    return redirect(url_for("create_event", template_id=DEFAULT_TEMPLATE_ID))
+
+
+@app.route("/create_event/<template_id>", methods=["GET", "POST"])
 @login_required
 def create_event(template_id):
     form = EventForm()
     populate_select_boxes(form)
+    event_template = _template_or_default(template_id)
 
-    if request.method == 'GET':
-        if not template_id:
-            return redirect(url_for('create_event')+'/1')
-        form.loadTemplates()
-        print("RETRIEVING TEMPLATE")
-        template = EventTemplate.query.filter_by(id=template_id).first()
-        if int(template_id) == 1 and template == None:
-            # some fool deleted the default template ;-;
-            print("re-generating default template")
-            from populate_db import create_default_template
-            return redirect(url_for('create_event')+'/1')
-
-        set_select_box_defaults(template, form)
+    if request.method == "GET":
+        form.load_templates()
+        set_select_box_defaults(event_template, form)
         form.process()
-        form.populate(template)
-        return render_template('create_event.html', title='Create Event',
-                               form=form, event=template)
+        form.populate(event_template)
+        return _render_create(form, event_template)
 
-    if request.method == 'POST':
-        indicatorValue = request.form.get('ts_indicator', '')
-        if template_id:
-            event_template = EventTemplate.query.get(template_id)
-        if indicatorValue == "delete_template":
-            t_name = f"{event_template.title} [{event_template.host_name}]" 
-            db.session.delete(event_template)
-            db.session.commit()
-            flash(f"{t_name} has been deleted!", 'success')
+    action = request.form.get("ts_indicator", "")
+    if action == "delete_template":
+        name = f"{event_template.title} [{event_template.host_name}]"
+        db.session.delete(event_template)
+        db.session.commit()
+        flash(f"{name} has been deleted!", "success")
+        return redirect(url_for("create_event", template_id=DEFAULT_TEMPLATE_ID))
 
-            return redirect(url_for('create_event')+'/1')
-        elif form.validate_on_submit():
-            if indicatorValue == "save_template" or indicatorValue == "save_copy_template" :
-                if indicatorValue == "save_copy_template":
-                    event_template = EventTemplate()
-                update_event_details(event_template, form)
-                # folder = 't' + str(event_template.id)
-                save_picture(form.image_file.data)
-                event_template.update()
+    if form.validate_on_submit():
+        try:
+            if action in SAVE_TEMPLATE_ACTIONS:
+                return _save_template(form, event_template, action)
+            return _create_from_form(form)
+        except ValueError as err:
+            form.image_file.errors.append(str(err))
 
-                flash(f"{event_template.title} [{event_template.host_name}]  saved!", 'success')
-
-                form.loadTemplates()
-                form.populate(event_template)
-                return(redirect(url_for('create_event', template_id=event_template.id)))
-
-            else:
-                event = Event()
-                update_event_details(event, form)
-                db.session.add(event)
-                db.session.commit()
-                # folder = 'e' + str(event.id)
-                save_picture(form.image_file.data)
-
-                flash(f'Class created for {form.eventTitle.data}!', 'success')
-                return redirect(url_for('upcoming_events'))
-        else:
-            if indicatorValue == "save_template" or indicatorValue == "save_copy_template" :
-                flash(f'Template failed to save! Check form for errors.', 'danger')
-            else:
-                flash(f'Event failed to post! Check form for errors.', 'danger')
-
-    form.loadTemplates()
-    form.selectedTemplateName = event_template.uniqueName()
-    return render_template('create_event.html', title='Create Event',
-                           form=form, event=event_template)
+    if action in SAVE_TEMPLATE_ACTIONS:
+        flash("Template failed to save! Check form for errors.", "danger")
+    else:
+        flash("Event failed to post! Check form for errors.", "danger")
+    form.load_templates()
+    form.selectedTemplateName = event_template.unique_name()
+    return _render_create(form, event_template)
 
 
-@app.route('/event/<event_id>', methods=['GET', 'POST'])
+@app.route("/event/<event_id>", methods=["GET", "POST"])
 @login_required
 def edit_event(event_id):
-    event = Event.query.get(event_id)
-    if not event:
-        # TODO: 404
-        pass
-
+    event = _get_or_404(Event, event_id)
     form = EventForm()
     populate_select_boxes(form)
 
-    if request.method == 'GET':
-        form.populate(event)
+    if request.method == "GET":
         set_select_box_defaults(event, form)
         form.process()
         form.populate(event)
-
-    if request.method == 'POST':
-        if form.validate_on_submit():
+    elif form.validate_on_submit():
+        try:
             update_event_details(event, form)
-
-            # folder = 'e' + str(event.id)
             save_picture(form.image_file.data)
-            event.update()
-
-            flash(f'{form.eventTitle.data} has been updated!', 'success')
-            return redirect(url_for('upcoming_events'))
+        except ValueError as err:
+            form.image_file.errors.append(str(err))
         else:
-            flash(f'Event failed to update! Check form for errors.', 'danger')
+            event.update()
+            flash(f"{form.eventTitle.data} has been updated!", "success")
+            return redirect(url_for("upcoming_events"))
+    else:
+        flash("Event failed to update! Check form for errors.", "danger")
 
-    return render_template('edit_event.html', title='Edit Event',
-                           form=form, event=event)
+    return render_template("edit_event.html", title="Edit Event", form=form, event=event)
 
 
-@app.route('/events', methods=['GET'])
+@app.route("/events", methods=["GET"])
 def upcoming_events():
-    upcoming_events = Event.query.filter(Event.start_date >= datetime.datetime.utcnow().date()).all()
-    upcoming_events = sorted(upcoming_events, key=lambda event: event.start_date)
+    events = Event.query.filter(Event.start_date >= utc_today()).order_by(Event.start_date).all()
     event_list = []
     needs_sync = 0
-    for event in upcoming_events:
-        if not event.fullySynced():
+    for event in events:
+        synced = event.fully_synced()
+        if not synced:
             needs_sync = 1
-        if event.registration_limit:
-            spots_available = event.registration_limit
-            spots = None
-            if spots_available > 0:
-                spots = str(spots_available) + 'Register'
-            else:
-                spots = 'FULL'
-
-        event_list.append({
-            "Id": event.id,
-            "Name": event.title,
-            "Date": event.start_date.strftime('%b %d %Y'),
-            "Time": event.start_time.strftime('%I:%M %p'),
-            "Description": event.htmlSummary(all_links=True),
-            "Register": "http://makeict.wildapricot.org/event-"
-                        + str(event.id),
-            "Synced": 1 if event.fullySynced() else 0,
-        })
-
-    return render_template('events.html', events=event_list, sync_all=needs_sync)
+        event_list.append(
+            {
+                "Id": event.id,
+                "Name": event.title,
+                "Date": event.start_date.strftime("%b %d %Y"),
+                "Time": event.start_time.strftime("%I:%M %p"),
+                "Description": event.html_summary(all_links=True),
+                "Register": event.registration_url(),
+                "Synced": 1 if synced else 0,
+            }
+        )
+    return render_template("events.html", events=event_list, sync_all=needs_sync)
 
 
-@app.route('/sync_all')
+@app.route("/sync_all")
 @login_required
 def sync_all():
-    events = Event.query.filter(Event.start_date >= datetime.datetime.utcnow().date()).all()
-    SyncEvents(events)
-    return redirect(url_for('upcoming_events'))
+    sync_events(Event.query.filter(Event.start_date >= utc_today()).all())
+    return redirect(url_for("upcoming_events"))
 
 
-@app.route('/sync/<event_id>')
+@app.route("/sync/<event_id>")
 @login_required
 def sync(event_id):
+    event = _get_or_404(Event, event_id)
     try:
-        result = SyncEvent(Event.query.get(event_id))
+        sync_event(event)
     except MissingExternalEventError as e:
-        flash(f'Event failed to sync to {e.platform}! Has it been remotely deleted?', 'danger')
-    return redirect(url_for('upcoming_events'))
+        flash(f"Event failed to sync to {e.platform}! Has it been remotely deleted?", "danger")
+    return redirect(url_for("upcoming_events"))
 
 
-@app.route('/delete/<event_id>')
+@app.route("/delete/<event_id>", methods=["POST"])
+@login_required
 def delete(event_id):
-    event = Event.query.get(event_id)
+    event = _get_or_404(Event, event_id)
+    title = event.title
     try:
-        result = DeleteEvent(event)
+        delete_event_everywhere(event)
     except MissingExternalEventError as e:
-        flash(f'Failed to delete {event.name} from  {e.platform}!', 'danger')
-    return redirect(url_for('upcoming_events'))
+        flash(f"Could not remove {title} from {e.platform}!", "danger")
+    return redirect(url_for("upcoming_events"))
 
 
-@app.route('/calendar')
+@app.route("/calendar")
 def calendar():
     return render_template("calendar.html")
 
 
-@app.route('/calendardata')
+@app.route("/calendardata")
 def return_data():
-    start_date_range = parse(request.args.get('start', ''), fuzzy=True)
-    end_date_range = parse(request.args.get('end', ''), fuzzy=True)
-
-    upcoming_events = Event.query.all()
-    upcoming_events = sorted(upcoming_events, key=lambda event: event.start_date)
-    event_list = []
-    for event in upcoming_events:
-        if event.start_date >= start_date_range.date() and event.start_date <= end_date_range.date():
-            if event.registration_limit:
-                spots_available = event.registration_limit
-                spots = None
-                if spots_available > 0:
-                    spots = str(spots_available) + 'Register'
-                else:
-                    spots = 'FULL'
-
-            start_date = event.startDateTime()
-            end_date = event.endDateTime()
-
-            event_list.append({
-                                "Id": event.id,
-                                "title": event.title,
-                                "Name": event.title,
-                                "start": start_date.isoformat(),
-                                "end": end_date.isoformat(),
-                                # "Date": start_date.isoformat(),
-                                # "Time": start_date.isoformat(),
-                                "Description": event.description,
-                                "Register": "http://makeict.wildapricot.org/event-"
-                                            + str(event.id),
-                                "url": '/event/' + str(event.id)
-                              })
-
-    return json.dumps(event_list)
+    try:
+        start = parse_range_date(request.args.get("start", ""))
+        end = parse_range_date(request.args.get("end", ""))
+    except ValueError:
+        abort(400)
+    events = (
+        Event.query.filter(Event.start_date >= start, Event.start_date <= end)
+        .order_by(Event.start_date)
+        .all()
+    )
+    return jsonify(
+        [
+            {
+                "Id": event.id,
+                "title": event.title,
+                "Name": event.title,
+                "start": event.start_datetime().isoformat(),
+                "end": event.end_datetime().isoformat(),
+                "Description": event.description,
+                "Register": event.registration_url(),
+                "url": url_for("edit_event", event_id=event.id),
+            }
+            for event in events
+        ]
+    )
