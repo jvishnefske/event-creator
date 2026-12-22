@@ -1,7 +1,7 @@
 # Gitless deployment
 
 Hosts never `git clone` this repository and never build anything. CI publishes two
-artifacts to GHCR from `main`, each signed by digest with cosign keyless signing
+artifacts to GHCR from `master`, each signed by digest with cosign keyless signing
 (GitHub OIDC → Fulcio certificate → Rekor):
 
 | artifact | contents |
@@ -14,7 +14,7 @@ On the host, `event-creator-pull.timer` runs `pull.sh` every 15 minutes:
 1. `oras resolve` both `:main` tags to digests;
 2. `cosign verify` each digest, accepting only certificates issued by
    `https://token.actions.githubusercontent.com` to
-   `https://github.com/jvishnefske/event-creator/.github/workflows/publish.yml@refs/heads/main`;
+   `https://github.com/jvishnefske/event-creator/.github/workflows/publish.yml@refs/heads/master`;
 3. if either digest changed: `oras pull` the bundle by digest, `podman pull` the image by
    digest, install `event-creator.container` into `/etc/containers/systemd/` with `Image=`
    rewritten to the verified digest, install the timer units and the new `pull.sh`,
@@ -28,7 +28,7 @@ and nothing changes on the host.
 `podman auto-update` pulls a new `:main` and restarts with only the checks in
 `/etc/containers/policy.json`. containers/image can match Fulcio certificates only by
 `subjectEmail` (see `containers-policy.json(5)`), while GitHub Actions certificates carry the
-workflow as a URI SAN, so a policy cannot express "signed by this workflow on main". Using
+workflow as a URI SAN, so a policy cannot express "signed by this workflow on master". Using
 auto-update would therefore run images without the identity check. The quadlet sets
 `Pull=never` and `pull.sh` does the verification instead; leave `podman-auto-update.timer`
 disabled for this unit. If podman-native enforcement is wanted later, switch publishing to a
@@ -57,4 +57,4 @@ front of it. State (SQLite database if used, uploads, OAuth tokens) lives in the
 an automatic user namespace with no capabilities.
 
 Rollback: retag a previous `sha-<short>` image and bundle as `main` is not possible without the
-signing workflow, so roll back by reverting on `main`; the timer deploys the re-signed result.
+signing workflow, so roll back by reverting on `master`; the timer deploys the re-signed result.

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Gitless deploy for event-creator: fetch the signed deploy bundle and the
 # signed image from GHCR, verify both signatures name the publish workflow on
-# main, install the quadlet pinned to the verified image digest, and restart
+# master, install the quadlet pinned to the verified image digest, and restart
 # the service if anything changed. Hosts never clone git.
 #
 # Needs: cosign (v2+), oras (v1.2+), podman (4.4+ for quadlets), systemd.
@@ -17,7 +17,7 @@ SERVICE=event-creator.service
 
 # The only signer accepted for the image and the deploy bundle.
 SIGNER_ISSUER=https://token.actions.githubusercontent.com
-SIGNER_IDENTITY=https://github.com/jvishnefske/event-creator/.github/workflows/publish.yml@refs/heads/main
+SIGNER_IDENTITY=https://github.com/jvishnefske/event-creator/.github/workflows/publish.yml@refs/heads/master
 IMAGE_REPO=ghcr.io/jvishnefske/event-creator
 DEPLOY_REPO=ghcr.io/jvishnefske/event-creator-deploy
 

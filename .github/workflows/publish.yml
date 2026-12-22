@@ -1,13 +1,13 @@
 name: Publish
 
-# On every push to main: run CI, then build and push the container image and
+# On every push to master: run CI, then build and push the container image and
 # the deploy/ bundle to GHCR, each signed by digest with cosign keyless
 # (GitHub OIDC). Hosts only ever run artifacts whose signature names this
-# workflow on refs/heads/main (see deploy/README.md).
+# workflow on refs/heads/master (see deploy/README.md).
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -23,7 +23,7 @@ jobs:
 
   publish:
     needs: ci
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
