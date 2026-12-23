@@ -22,3 +22,14 @@ src/site.db
 
 .vscode/*
 *.log
+
+# Runtime state and local tooling
+src/state.ini
+src/state.ini.tmp
+.venv/
+.pytest_cache/
+.ruff_cache/
+fuzz/artifacts/
+crash-*
+timeout-*
+oom-*

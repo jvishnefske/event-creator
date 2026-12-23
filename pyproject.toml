@@ -1,0 +1,18 @@
+# Tool configuration only; the app is deployed as a container (see Dockerfile).
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["src/plugins/WildApricot/wildapricot_api"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "S", "UP", "SIM", "C4", "I"]
+
+[tool.ruff.lint.isort]
+known-local-folder = [
+    "app_env", "auth", "config", "event_sync", "forms", "html_text", "main", "models",
+    "plugins", "populate_db", "request_parsing", "routes", "utils",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]

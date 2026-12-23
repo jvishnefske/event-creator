@@ -1,0 +1,11 @@
+[Unit]
+Description=Fetch, verify and deploy signed event-creator artifacts
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/makeict/event-creator-pull.sh
+PrivateTmp=true
+ProtectHome=true
+NoNewPrivileges=true

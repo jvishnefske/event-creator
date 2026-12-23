@@ -1,26 +1,35 @@
-from datetime import datetime, timedelta
+"""Database models for events, templates and the things they link to."""
+
 import enum
 import itertools
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy.ext.declarative import declared_attr
+from sqlalchemy.orm import declared_attr
 
-from main import db, loadedPlugins
-import plugins
+from html_text import esc, link, text_to_html
+from main import db
+
+
+def utcnow():
+    """Naive UTC timestamp, matching the existing DateTime columns."""
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 class BaseModel(db.Model):
     """
     A base for all database models to implement common requirements.
     """
+
     __abstract__ = True
 
     id = db.Column(db.Integer, primary_key=True)
     created_date = db.Column(db.DateTime, default=db.func.current_timestamp())
-    modified_date = db.Column(db.DateTime, default=db.func.current_timestamp(),
-                              onupdate=db.func.current_timestamp())
+    modified_date = db.Column(
+        db.DateTime, default=db.func.current_timestamp(), onupdate=db.func.current_timestamp()
+    )
 
     def update(self):
-        self.modified_date = datetime.utcnow()
+        self.modified_date = utcnow()
         db.session.add(self)
         db.session.commit()
 
@@ -34,22 +43,19 @@ class SpecialBase(BaseModel):
     def all_owners(self):
         return list(
             itertools.chain(
-            *[
-                getattr(self, attr)
-                for attr in [a for a in dir(self) if a.endswith("_parents")]
-            ]
-        ))
+                *[getattr(self, attr) for attr in [a for a in dir(self) if a.endswith("_parents")]]
+            )
+        )
 
 
 class Tag(SpecialBase):
     __tablename__ = "tag"
 
-    parent_id = db.Column(db.Integer, db.ForeignKey('tag.id'), nullable=True, unique=False)  
-    children = db.relationship('Tag', lazy=True)
+    parent_id = db.Column(db.Integer, db.ForeignKey("tag.id"), nullable=True, unique=False)
+    children = db.relationship("Tag", lazy=True)
 
     def __repr__(self):
         return f"Tag('{self.name}')"
-    db.UniqueConstraint('name', name='tag_uq')
 
 
 class Authorization(SpecialBase):
@@ -62,8 +68,6 @@ class Authorization(SpecialBase):
 
 
 class Resource(SpecialBase):
-    _tablename_ = "resource"
-
     email = db.Column(db.String(200), unique=False, nullable=True)
     capacity = db.Column(db.Integer, unique=False, nullable=True)
 
@@ -72,8 +76,6 @@ class Resource(SpecialBase):
 
 
 class Price(SpecialBase):
-    _tablename_ = "price"
-
     value = db.Column(db.Float(), nullable=False)
     description = db.Column(db.String(40), nullable=True)
     availability = db.Column(db.String(30), nullable=False)
@@ -83,40 +85,27 @@ class Price(SpecialBase):
 
 
 class Platform(SpecialBase):
-    _tablename_ = "platform"
-
     def __repr__(self):
         return f"Platform('{self.name}')"
 
 
-# class Location(SpecialBase):
-#     __tablename__ = "location"
-
-#     description = db.Column(db.String(120), nullable=False, unique=True)
-
-#     def __repr__(self):
-#         return f"Location('{self.name}')"
-
-
 class ExternalEvent(BaseModel):
-    _tablename_ = "external_event"
-
     primary_event = db.Column(db.Boolean, default=False)
-    platform_id = db.Column(db.Integer, db.ForeignKey('platform.id'))
-    event_id = db.Column(db.Integer, db.ForeignKey('event.id'))
+    platform_id = db.Column(db.Integer, db.ForeignKey("platform.id"))
+    event_id = db.Column(db.Integer, db.ForeignKey("event.id"))
     ext_event_id = db.Column(db.String(100))
     ext_event_url = db.Column(db.String(300))
     has_registration = db.Column(db.Boolean, default=False)
 
     sync_date = db.Column(db.DateTime, nullable=True, default=None)
 
-    def updateSyncDate(self):
-        self.sync_date = datetime.utcnow()
+    def update_sync_date(self):
+        self.sync_date = utcnow()
         db.session.add(self)
         db.session.commit()
 
-    def platformName(self):
-        return Platform.query.get(self.platform_id).name
+    def platform_name(self):
+        return db.session.get(Platform, self.platform_id).name
 
 
 class EventStatus(enum.Enum):
@@ -146,43 +135,47 @@ class BaseEventTemplate(BaseModel):
     location = db.Column(db.String(120))
     start_time = db.Column(db.Time(), nullable=True, default=None)
     duration = db.Column(db.Interval(), nullable=False, default=timedelta(hours=1))
-    image_file = db.Column(db.String(40), nullable=True, default='default.jpg')
+    image_file = db.Column(db.String(40), nullable=True, default="default.jpg")
 
     @declared_attr
     def tags(cls):
         resource_association = db.Table(
-            '%s_tags' % cls.__tablename__,
+            f"{cls.__tablename__}_tags",
             cls.metadata,
-            db.Column('tag_id', db.Integer, db.ForeignKey('tag.id')),
-            db.Column('%s_id' % cls.__tablename__,
-                      db.Integer, db.ForeignKey('%s.id' % cls.__tablename__)),
+            db.Column("tag_id", db.Integer, db.ForeignKey("tag.id")),
+            db.Column(
+                f"{cls.__tablename__}_id", db.Integer, db.ForeignKey(f"{cls.__tablename__}.id")
+            ),
         )
-        return db.relationship(Tag, secondary=resource_association,
-                               backref="%s_parents" % cls.__name__.lower())
+        return db.relationship(
+            Tag, secondary=resource_association, backref=f"{cls.__name__.lower()}_parents"
+        )
 
     @declared_attr
     def resources(cls):
         resource_association = db.Table(
-            '%s_resources' % cls.__tablename__,
+            f"{cls.__tablename__}_resources",
             cls.metadata,
-            db.Column('resource_id', db.Integer, db.ForeignKey('resource.id')),
-            db.Column('%s_id' % cls.__tablename__,
-                      db.Integer, db.ForeignKey('%s.id' % cls.__tablename__)),
+            db.Column("resource_id", db.Integer, db.ForeignKey("resource.id")),
+            db.Column(
+                f"{cls.__tablename__}_id", db.Integer, db.ForeignKey(f"{cls.__tablename__}.id")
+            ),
         )
-        return db.relationship(Resource, secondary=resource_association,
-                               backref="%s_parents" % cls.__name__.lower())
+        return db.relationship(
+            Resource, secondary=resource_association, backref=f"{cls.__name__.lower()}_parents"
+        )
 
     @declared_attr
     def platforms(cls):
         platform_association = db.Table(
-            '%s_platform' % cls.__tablename__,
+            f"{cls.__tablename__}_platform",
             cls.metadata,
-            db.Column('platform_id', db.Integer, db.ForeignKey('platform.id')),
-            db.Column('%s_id' % cls.__tablename__,
-                      db.Integer, db.ForeignKey('%s.id' % cls.__tablename__)),
+            db.Column("platform_id", db.Integer, db.ForeignKey("platform.id")),
+            db.Column(
+                f"{cls.__tablename__}_id", db.Integer, db.ForeignKey(f"{cls.__tablename__}.id")
+            ),
         )
         return db.relationship(Platform, secondary=platform_association)
-
 
     # Restrictions
     min_age = db.Column(db.Integer(), nullable=True)
@@ -192,34 +185,26 @@ class BaseEventTemplate(BaseModel):
     @declared_attr
     def prices(cls):
         price_association = db.Table(
-            '%s_price' % cls.__tablename__,
+            f"{cls.__tablename__}_price",
             cls.metadata,
-            db.Column('price_id', db.Integer, db.ForeignKey('price.id')),
-            db.Column('%s_id' % cls.__tablename__,
-                      db.Integer, db.ForeignKey('%s.id' % cls.__tablename__)),
+            db.Column("price_id", db.Integer, db.ForeignKey("price.id")),
+            db.Column(
+                f"{cls.__tablename__}_id", db.Integer, db.ForeignKey(f"{cls.__tablename__}.id")
+            ),
         )
         return db.relationship(Price, secondary=price_association)
+
     @declared_attr
     def authorizations(cls):
         authorization_association = db.Table(
-            '%s_authorization' % cls.__tablename__,
+            f"{cls.__tablename__}_authorization",
             cls.metadata,
-            db.Column('authorization_id', db.Integer, db.ForeignKey('authorization.id')),
-            db.Column('%s_id' % cls.__tablename__,
-                      db.Integer, db.ForeignKey('%s.id' % cls.__tablename__)),
+            db.Column("authorization_id", db.Integer, db.ForeignKey("authorization.id")),
+            db.Column(
+                f"{cls.__tablename__}_id", db.Integer, db.ForeignKey(f"{cls.__tablename__}.id")
+            ),
         )
         return db.relationship(Authorization, secondary=authorization_association)
-
-    # # Grants
-    # def grant_auths(cls):
-    #     authorization_association = db.Table(
-    #         '%s_authorization' % cls.__tablename__,
-    #         cls.metadata,
-    #         db.Column('authorization_id', db.Integer, db.ForeignKey('authorization.id')),
-    #         db.Column('%s_id' % cls.__tablename__,
-    #                   db.Integer, db.ForeignKey('%s.id' % cls.__tablename__)),
-    #     )
-    #     return db.relationship(Authorization, secondary=authorization_association)
 
     def __repr__(self):
         return f"Event Template('{self.title}')"
@@ -230,13 +215,11 @@ class EventTemplate(BaseEventTemplate):
 
     events = db.relationship("Event", back_populates="template")
 
-    def uniqueName(self):
+    def unique_name(self):
         return f"{self.title} [{self.host_name}] ({self.id})"
 
 
 class Event(BaseEventTemplate):
-    _tablename_ = "event"
-
     status = db.Column(db.Enum(EventStatus), nullable=False, default=EventStatus.approved)
 
     start_date = db.Column(db.Date(), nullable=True, default=None)
@@ -244,63 +227,57 @@ class Event(BaseEventTemplate):
     decision_date = db.Column(db.DateTime(), nullable=True, default=None)
     cancelled_date = db.Column(db.DateTime(), nullable=True, default=None)
 
-    template_id = db.Column(db.Integer, db.ForeignKey('event_template.id'))
+    template_id = db.Column(db.Integer, db.ForeignKey("event_template.id"))
     template = db.relationship("EventTemplate", back_populates="events")
     external_events = db.relationship("ExternalEvent")
 
     def __repr__(self):
         return f"Event('{self.title}', '{self.start_date}')"
 
-    def startDateTime(self):
+    def start_datetime(self):
         dt = datetime.combine(self.start_date, self.start_time)
         return dt
 
-    def startDate(self):
-        return self.startDateTime().date()
-
-    def startTime(self):
-        return self.startDateTime().time()
-
-    def endDateTime(self):
+    def end_datetime(self):
         dt = datetime.combine(self.start_date, self.start_time)
         dt = dt + self.duration
         return dt
 
-    def endDate(self):
-        return self.endDateTime().date()
+    def end_time(self):
+        return self.end_datetime().time()
 
-    def endTime(self):
-        return self.endDateTime().time()
-
-    def registrationURL(self):
+    def registration_url(self):
         for ext_event in self.external_events:
             if ext_event.has_registration:
                 return ext_event.ext_event_url
         return None
 
-    def addExternalEvent(self, platform_name, external_id, external_url, has_registration=False):
+    def add_external_event(self, platform_name, external_id, external_url, has_registration=False):
         platform = Platform.query.filter_by(name=platform_name).first()
-        ext_event = ExternalEvent(event_id=self.id,
-                                  platform_id=platform.id, 
-                                  ext_event_id=external_id,
-                                  ext_event_url=external_url,
-                                  has_registration=has_registration)
-        self. external_events.append(ext_event)
+        ext_event = ExternalEvent(
+            event_id=self.id,
+            platform_id=platform.id,
+            ext_event_id=external_id,
+            ext_event_url=external_url,
+            has_registration=has_registration,
+        )
+        self.external_events.append(ext_event)
 
         return ext_event
 
-    def getExternalEventByPlatformName(self, platform_name):
-        ext_event = next(event for event in self.external_events
-                         if event.platformName() == platform_name)
+    def get_external_event_by_platform_name(self, platform_name):
+        ext_event = next(
+            event for event in self.external_events if event.platform_name() == platform_name
+        )
         return ext_event
 
-    def fullySynced(self):
+    def fully_synced(self):
         synced = True
         ext_event_platforms = [ext.platform_id for ext in self.external_events]
 
         # check for out of date external events
         for ext_event in self.external_events:
-            if ext_event.sync_date < self.modified_date:
+            if ext_event.sync_date is None or ext_event.sync_date < self.modified_date:
                 synced = False
 
         # check for uninitialized external events
@@ -315,46 +292,58 @@ class Event(BaseEventTemplate):
 
         return synced
 
-    def htmlSummary(self, all_links=False, omit=[]):
-        desc = ""
+    def html_summary(self, all_links=False, omit=()):
+        """HTML description sent to event platforms.
 
-        if 'time' not in omit:
-            desc += "<b>Time:</b> " \
-                + self.startDateTime().strftime('%b %d %I:%M %p - ') \
-                + self.endTime().strftime('%I:%M %p')
+        Every user-entered value is escaped; the free-text description is
+        converted from plain text (MakeICT/event-creator#80).
+        """
+        parts = []
+        if "time" not in omit:
+            parts.append(self._time_html())
+        if "instr" not in omit:
+            parts.append(f"<b>Host:</b> {esc(self.host_name)}")
+        parts.extend(self._link_html(all_links, "reg" in omit))
+        if "price" not in omit:
+            parts.extend(self._price_html())
+        ages = "" if "age" in omit else age_range_text(self.min_age, self.max_age)
+        if ages:
+            parts.append(f"<b>Ages</b>: {ages}")
+        if self.authorizations and "auth" not in omit:
+            names = ", ".join(esc(auth.name) for auth in self.authorizations)
+            parts.append(f"<b>Required Authorizations:</b> {names}")
+        return "<br>".join(parts) + "<br><br>" + text_to_html(self.description)
 
-        if 'instr' not in omit:
-            desc += f"<br><b>Host:</b> {self.host_name}"
+    def _time_html(self):
+        start = self.start_datetime().strftime("%b %d %I:%M %p")
+        end = self.end_time().strftime("%I:%M %p")
+        return f"<b>Time:</b> {esc(start)} - {esc(end)}"
 
+    def _link_html(self, all_links, omit_registration):
         if all_links:
-            for ext_event in self.external_events:
-                platform_name = Platform.query.get(ext_event.platform_id).name
-                desc += f"<br><b>{platform_name}:</b> <a href='{ext_event.ext_event_url}'>" \
-                        f"link</a>"
-        else:
-            if self.external_events and 'reg' not in omit:
-                reg_url = self.registrationURL()
-                if reg_url:
-                    desc += f"<br><b>Register:</b> <a href='{reg_url}'>" \
-                                   f"{reg_url}</a>"
+            return [
+                f"<b>{esc(ext_event.platform_name())}:</b> {link(ext_event.ext_event_url, 'link')}"
+                for ext_event in self.external_events
+            ]
+        if not self.external_events or omit_registration:
+            return []
+        reg_url = self.registration_url()
+        return [f"<b>Register:</b> {link(reg_url)}"] if reg_url else []
 
-        if 'price' not in omit:
-            for price in self.prices:
-                if not price.value < 0:
-                    desc += f"<br><b>Price:</b> {price.name} - ${price.value:.2f}"
+    def _price_html(self):
+        return [
+            f"<b>Price:</b> {esc(price.name)} - ${price.value:.2f}"
+            for price in self.prices
+            if price.value >= 0
+        ]
 
-        if 'age' not in omit:
-            if self.min_age and not self.max_age:
-                desc += f"<br><b>Ages</b>: {self.min_age} and up"
-            elif self.max_age and not self.min_age:
-                desc += f"<br><b>Ages</b>: {self.max_age} and under"
-            elif self.min_age and self.max_age:
-                desc += f"<br><b>Ages</b>: {self.min_age} to {self.max_age}"
 
-        if self.authorizations and 'auth' not in omit:
-            desc += f"<br><b>Required Authorizations:</b> " \
-                + f"{', '.join([auth.name for auth in self.authorizations])}"
-
-        desc += '<br><br>' + '<br>'.join(self.description.split('\n'))
-
-        return desc
+def age_range_text(min_age, max_age):
+    """Human-readable age limits, or an empty string when there are none."""
+    if min_age and max_age:
+        return f"{int(min_age)} to {int(max_age)}"
+    if min_age:
+        return f"{int(min_age)} and up"
+    if max_age:
+        return f"{int(max_age)} and under"
+    return ""

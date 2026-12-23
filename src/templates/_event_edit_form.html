@@ -30,7 +30,8 @@
 
     <div class="row">
       <div class="col-md-12">
-        {{ render_file_field(form.image_file, filename=form.image_file.data, folder='/event_images/') }}
+        {% set picture = form.image_file.data if form.image_file.data is string else None %}
+        {{ render_file_field(form.image_file, filename=picture, download_url=url_for('event_image', filename=picture) if picture else None) }}
       </div>
     </div>
 

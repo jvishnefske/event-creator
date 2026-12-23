@@ -1,5 +1,11 @@
-from main import db, loadedPlugins
-from models import Event, Platform, ExternalEvent
+"""Push local events to the enabled platforms (create, update, delete)."""
+
+import logging
+
+from main import db, loaded_plugins
+from models import Event, ExternalEvent, Platform
+
+logger = logging.getLogger(__name__)
 
 
 class EventSyncError(Exception):
@@ -7,8 +13,7 @@ class EventSyncError(Exception):
 
 
 class MissingExternalEventError(EventSyncError):
-    """
-    Exception raised when an external event cannot be found.
+    """An external event linked to a local event cannot be found.
 
     Attributes:
         platform -- the platform of the external event
@@ -16,75 +21,79 @@ class MissingExternalEventError(EventSyncError):
     """
 
     def __init__(self, platform, message):
+        super().__init__(message)
         self.platform = platform
         self.message = message
 
 
-def SyncEvent(event):
-    if not event.fullySynced():
-        synced_platform_ids = [ext.platform_id for ext in event.external_events]
-        synced_platforms = [Platform.query.get(p_id) for p_id in synced_platform_ids]
-
-        for platform in synced_platforms:
-            if platform.id not in [p.id for p in event.platforms]:
-                # Delete old external event
-                print('=============================')
-                print(f"removing platform {platform.name} from {event.title}")
-                print(platform)
-                ext_event = ExternalEvent.query.filter_by(platform_id=platform.id,
-                                                          event_id=event.id).first()
-                loadedPlugins[platform.name].deleteEvent(event)
-                event.external_events.remove(ext_event)
-                event.update()
-
-        def get_plugin_priority(plugin):
-            return [p for p in loadedPlugins].index(plugin.name)
-
-        event.platforms.sort(key=get_plugin_priority)
-        for platform in event.platforms:
-            if platform.id in synced_platform_ids:
-                event_result = loadedPlugins[platform.name].updateEvent(event)
-                if event_result is False:
-                    raise MissingExternalEventError(platform.name,
-                        f"Linked event could not be found on {platform.name}")
-                ext_event = ExternalEvent.query.filter_by(platform_id=platform.id,
-                                                          event_id=event.id).first()
-                print("update sync date for", platform.name)
-                ext_event.ext_event_id = event_result[0]
-                ext_event.ext_event_url = event_result[1]
-                ext_event.updateSyncDate()
-
-            else:
-                event_result = loadedPlugins[platform.name].createEvent(event)
-                event_id = event_result[0]
-                event_url = event_result[1]
-                try:
-                    has_registration = event_result[2]
-                except IndexError:
-                    has_registration = False
-
-                ext_event = event.addExternalEvent(platform.name, event_id, event_url, has_registration)
-                ext_event.updateSyncDate()
-
-                synced_platform_ids.append(platform.id)
-
-                # Set first external event as primary event
-                if len(event.external_events) == 1:
-                    ext_event = event.external_events[0]
-                    ext_event.primary_event = True
-                    db.session.add(ext_event)
-                    db.session.commit()
+def _plugin_priority(platform):
+    return list(loaded_plugins).index(platform.name)
 
 
-def SyncEvents(events):
+def _remove_dropped_platforms(event, synced_platform_ids):
+    wanted = {p.id for p in event.platforms}
+    for platform_id in synced_platform_ids:
+        if platform_id in wanted:
+            continue
+        platform = db.session.get(Platform, platform_id)
+        logger.info("Removing %s from %s", platform.name, event.title)
+        ext_event = ExternalEvent.query.filter_by(
+            platform_id=platform_id, event_id=event.id
+        ).first()
+        loaded_plugins[platform.name].delete_event(event)
+        event.external_events.remove(ext_event)
+        event.update()
+
+
+def _update_existing(event, platform):
+    result = loaded_plugins[platform.name].update_event(event)
+    if result is False:
+        raise MissingExternalEventError(
+            platform.name, f"Linked event could not be found on {platform.name}"
+        )
+    ext_event = ExternalEvent.query.filter_by(platform_id=platform.id, event_id=event.id).first()
+    ext_event.ext_event_id = result[0]
+    ext_event.ext_event_url = result[1]
+    ext_event.update_sync_date()
+
+
+def _create_new(event, platform):
+    result = loaded_plugins[platform.name].create_event(event)
+    has_registration = result[2] if len(result) > 2 else False
+    ext_event = event.add_external_event(platform.name, result[0], result[1], has_registration)
+    ext_event.update_sync_date()
+    # The first external event becomes the primary one.
+    if len(event.external_events) == 1:
+        primary = event.external_events[0]
+        primary.primary_event = True
+        db.session.add(primary)
+        db.session.commit()
+
+
+def sync_event(event):
+    if event.fully_synced():
+        return
+    synced_platform_ids = [ext.platform_id for ext in event.external_events]
+    _remove_dropped_platforms(event, synced_platform_ids)
+
+    event.platforms.sort(key=_plugin_priority)
+    for platform in event.platforms:
+        if platform.id in synced_platform_ids:
+            _update_existing(event, platform)
+        else:
+            _create_new(event, platform)
+            synced_platform_ids.append(platform.id)
+
+
+def sync_events(events):
     for event in events:
-        SyncEvent(event)
+        sync_event(event)
 
 
-def DeleteEvent(event):
-    event = Event.query.get(event.id)
+def delete_event_everywhere(event):
+    event = db.session.get(Event, event.id)
     event.platforms = []
     event.update()
-    SyncEvent(event)
+    sync_event(event)
     db.session.delete(event)
     db.session.commit()
