@@ -33,3 +33,5 @@ fuzz/artifacts/
 crash-*
 timeout-*
 oom-*
+.coverage
+coverage.xml

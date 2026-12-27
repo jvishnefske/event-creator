@@ -36,7 +36,9 @@ cd src && python populate_db.py && flask --app main run
 ```
 
 Checks run in CI (`.github/workflows/ci.yml`): `ruff check`, `ruff format --check`, `bandit`,
-`shellcheck`, `pytest`, `pip-audit`, and a container build + smoke test. Dependencies are pinned
+`shellcheck`, `pytest`, `pip-audit`, and a container build + smoke test. `.github/workflows/sonar.yml`
+runs the tests with coverage and sends them to SonarCloud (settings in `sonar-project.properties`;
+needs the `SONAR_TOKEN` secret). Dependencies are pinned
 with hashes; regenerate with
 `uv pip compile --generate-hashes --python-version 3.12 requirements.in -o requirements.txt`
 (likewise `requirements-dev.in`, `requirements-fuzz.in`).

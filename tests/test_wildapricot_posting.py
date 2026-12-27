@@ -3,8 +3,9 @@
 import datetime
 import json
 import unittest
+import urllib.error
 
-from app_env import FakeOpener, main, models, token_response
+from app_env import FakeOpener, HttpStatus, main, models, token_response
 
 app = main.app
 db = main.db
@@ -114,6 +115,119 @@ class WildApricotPostingTest(unittest.TestCase):
             ),
             [],
         )
+
+
+class WildApricotUpdateTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ctx = app.app_context()
+        self.ctx.push()
+        self.plugin = main.loaded_plugins["WildApricot"]
+        self.event = make_event("Updated text")
+        db.session.add(self.event)
+        db.session.flush()
+        self.event.add_external_event(
+            "WildApricot", "555", "https://makeict.wildapricot.org/event-555"
+        )
+        db.session.flush()
+
+    def tearDown(self) -> None:
+        db.session.rollback()
+        self.ctx.pop()
+
+    def _use(self, responses):
+        opener = FakeOpener([token_response(), [{"Id": 1}], *responses])
+        self.plugin.api._opener = opener
+        return opener
+
+    def test_update_puts_the_event_and_syncs_registration_types(self) -> None:
+        opener = self._use(
+            [
+                {"Id": 555},
+                {
+                    "Id": 555,
+                    "Details": {
+                        "RegistrationTypes": [
+                            {"Id": 101, "Name": "MakeICT Members"},
+                            {"Id": 109, "Name": "Retired type"},
+                        ]
+                    },
+                },
+                {"Id": 101},
+                102,
+                {},
+                {"Id": 555, "AccessLevel": "Public", "Details": {"AccessControl": {}}},
+                {"Id": 555},
+            ]
+        )
+
+        result = self.plugin.update_event(self.event)
+
+        self.assertEqual(result, ("555", "https://makeict.wildapricot.org/event-555"))
+        calls = [(method, url.removeprefix(API)) for method, url, _ in opener.requests[2:]]
+        self.assertEqual(
+            calls,
+            [
+                ("PUT", "Events/555/"),
+                ("GET", "Events/555/"),
+                ("PUT", "EventRegistrationTypes/101/"),
+                ("POST", "EventRegistrationTypes/"),
+                ("DELETE", "EventRegistrationTypes/109/"),
+                ("GET", "Events/555/"),
+                ("PUT", "Events/555/"),
+            ],
+        )
+        event_body = opener.requests[2][2]
+        self.assertEqual(event_body["id"], "555")
+        self.assertTrue(event_body["Details"]["DescriptionHtml"].endswith("Updated text"))
+        member_type = opener.requests[4][2]
+        self.assertEqual((member_type["Id"], member_type["Availability"]), (101, "MembersOnly"))
+        self.assertEqual(opener.requests[5][2]["Name"], "Non-Members <guest>")
+
+    def test_update_of_a_rejected_event_reports_it_missing(self) -> None:
+        self._use([HttpStatus(400)])
+        self.assertIs(self.plugin.update_event(self.event), False)
+        self._use([HttpStatus(503)])
+        with self.assertRaises(urllib.error.HTTPError):
+            self.plugin.update_event(self.event)
+
+    def test_delete_removes_the_linked_event(self) -> None:
+        opener = self._use([{}])
+        self.plugin.delete_event(self.event)
+        self.assertEqual(opener.requests[-1][:2], ("DELETE", API + "Events/555/"))
+
+
+class WildApricotUserTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.plugin = main.loaded_plugins["WildApricot"]
+        self.original = self.plugin._client
+        self.addCleanup(setattr, self.plugin, "_client", self.original)
+
+    def _client_answers(self, responses):
+        opener = FakeOpener(responses)
+
+        def client_with_fake(with_credentials=False):
+            api = self.original(with_credentials)
+            api._opener = opener
+            return api
+
+        self.plugin._client = client_with_fake
+        return opener
+
+    def test_is_user_valid(self) -> None:
+        self._client_answers([token_response()])
+        self.assertTrue(self.plugin.is_user_valid("ada@example.org", "pw-from-form"))
+        self._client_answers([HttpStatus(401)])
+        self.assertFalse(self.plugin.is_user_valid("ada@example.org", "wrong"))
+        self._client_answers([HttpStatus(500)])
+        with self.assertLogs("plugins.WildApricot", "ERROR") as logs:
+            self.assertFalse(self.plugin.is_user_valid("ada@example.org", "pw"))
+        self.assertIn("HTTP 500", logs.output[0])
+
+    def test_load_user_reports_http_errors(self) -> None:
+        self._client_answers([HttpStatus(502)])
+        with self.assertLogs("plugins.WildApricot", "WARNING") as logs:
+            self.assertFalse(self.plugin.load_user("ada@example.org"))
+        self.assertIn("HTTP 502", logs.output[0])
 
 
 class OtherPlatformSummariesTest(unittest.TestCase):
