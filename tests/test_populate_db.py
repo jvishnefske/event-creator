@@ -84,13 +84,12 @@ class PopulateMainTest(unittest.TestCase):
 
     def test_seeding_is_idempotent(self) -> None:
         with app.app_context():
-            counts = (models.Authorization.query.count(), models.Platform.query.count())
+            before = (models.Authorization.query.count(), models.Platform.query.count())
             populate_db.populate_auths()
             populate_db.populate_platforms()
             populate_db.create_default_template()
-            self.assertEqual(
-                (models.Authorization.query.count(), models.Platform.query.count()), counts
-            )
+            after = (models.Authorization.query.count(), models.Platform.query.count())
+            self.assertEqual(after, before)
             self.assertIsNotNone(db.session.get(models.EventTemplate, 1))
 
 

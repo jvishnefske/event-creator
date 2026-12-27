@@ -448,7 +448,7 @@ class GoogleCalendarPluginTest(PluginTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.service = FakeCalendarService()
-        patcher = mock.patch.object(google_calendar, "calendar_service", lambda: self.service)
+        patcher = mock.patch.object(google_calendar, "calendar_service", return_value=self.service)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.plugin = main.loaded_plugins["GoogleCalendar"]
@@ -588,7 +588,7 @@ class GoogleAppsPluginTest(PluginTestCase):
         ):
             self.assertIs(self.plugin._get_credentials(), creds)
         self.assertTrue(creds.refreshed)
-        self.assertEqual(json.loads(google_apps.token_file().read_text())["refreshed"], True)
+        self.assertTrue(json.loads(google_apps.token_file().read_text())["refreshed"])
 
     def test_first_run_uses_the_consent_flow(self) -> None:
         creds = FakeCredentials()
