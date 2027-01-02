@@ -7,8 +7,8 @@ import os
 import secrets
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
-from unittest import mock
 
 from googleapiclient.errors import HttpError
 from pydiscourse.exceptions import DiscourseClientError
@@ -49,7 +49,7 @@ def link_external(event, platform_name, ext_id, url="https://example.org/x", reg
 
 def settings_patch(plugin, values):
     """Patch plugin.get_setting to answer from ``values``."""
-    return mock.patch.object(
+    return unittest.mock.patch.object(
         plugin, "get_setting", side_effect=lambda name, default="": values.get(name, default)
     )
 
@@ -119,7 +119,7 @@ class DiscoursePluginTest(PluginTestCase):
         self.plugin = discourse.load()
         FakeDiscourse.instances.clear()
         patches = [
-            mock.patch.object(discourse, "DiscourseClient", FakeDiscourse),
+            unittest.mock.patch.object(discourse, "DiscourseClient", FakeDiscourse),
             settings_patch(
                 self.plugin,
                 {
@@ -140,7 +140,7 @@ class DiscoursePluginTest(PluginTestCase):
 
     def test_create_posts_into_the_existing_monthly_topic(self) -> None:
         event = make_event()
-        with mock.patch.object(FakeDiscourse, "default_monthly_topic", 9):
+        with unittest.mock.patch.object(FakeDiscourse, "default_monthly_topic", 9):
             result = self.plugin.create_event(event)
 
         client = FakeDiscourse.instances[-1]
@@ -192,7 +192,9 @@ class DiscoursePluginTest(PluginTestCase):
         db.session.add(event)
         db.session.flush()
         link_external(event, "Discourse", "346")
-        with mock.patch.object(FakeDiscourse, "_delete", side_effect=DiscourseClientError("no")):
+        with unittest.mock.patch.object(
+            FakeDiscourse, "_delete", side_effect=DiscourseClientError("no")
+        ):
             self.plugin.delete_event(event)
 
         client = FakeDiscourse.instances[-1]
@@ -207,8 +209,12 @@ class DiscoursePluginTest(PluginTestCase):
         db.session.flush()
         link_external(event, "Discourse", "347")
         with (
-            mock.patch.object(FakeDiscourse, "_delete", side_effect=DiscourseClientError("no")),
-            mock.patch.object(FakeDiscourse, "topic", return_value={"external_id": "12_x"}),
+            unittest.mock.patch.object(
+                FakeDiscourse, "_delete", side_effect=DiscourseClientError("no")
+            ),
+            unittest.mock.patch.object(
+                FakeDiscourse, "topic", return_value={"external_id": "12_x"}
+            ),
         ):
             self.plugin.delete_event(event)
 
@@ -221,8 +227,10 @@ class DiscoursePluginTest(PluginTestCase):
         db.session.flush()
         link_external(event, "Discourse", "348")
         with (
-            mock.patch.object(FakeDiscourse, "_delete", side_effect=DiscourseClientError("no")),
-            mock.patch.object(
+            unittest.mock.patch.object(
+                FakeDiscourse, "_delete", side_effect=DiscourseClientError("no")
+            ),
+            unittest.mock.patch.object(
                 FakeDiscourse, "post_by_id", side_effect=DiscourseClientError("gone")
             ),
             self.assertLogs("plugins.Discourse", "ERROR") as logs,
@@ -290,18 +298,20 @@ class MeetupPluginTest(PluginTestCase):
         token = {"access_token": STORED, "expires_at": time.time() + 3600}
         patches = [
             settings_patch(self.plugin, self.values),
-            mock.patch.object(meetup, "Client", FakeGqlClient),
-            mock.patch.object(meetup, "gql", lambda text: text),
-            mock.patch.object(meetup, "RequestsHTTPTransport", lambda url, headers: (url, headers)),
-            mock.patch.object(meetup, "OAuth2Session", FakeOAuthSession),
-            mock.patch.object(
+            unittest.mock.patch.object(meetup, "Client", FakeGqlClient),
+            unittest.mock.patch.object(meetup, "gql", lambda text: text),
+            unittest.mock.patch.object(
+                meetup, "RequestsHTTPTransport", lambda url, headers: (url, headers)
+            ),
+            unittest.mock.patch.object(meetup, "OAuth2Session", FakeOAuthSession),
+            unittest.mock.patch.object(
                 meetup.config.settings,
                 "get",
                 side_effect=lambda section, option, fallback="": self.saved.get(
                     (section, option), fallback
                 ),
             ),
-            mock.patch.object(
+            unittest.mock.patch.object(
                 meetup.config,
                 "save",
                 side_effect=lambda section, option, value: self.saved.__setitem__(
@@ -316,7 +326,9 @@ class MeetupPluginTest(PluginTestCase):
 
     def test_build_event_payload(self) -> None:
         event = make_event()
-        with mock.patch.object(self.plugin, "get_general_setting", return_value="America/Chicago"):
+        with unittest.mock.patch.object(
+            self.plugin, "get_general_setting", return_value="America/Chicago"
+        ):
             details = self.plugin._build_event(event)
         self.assertEqual(details["groupUrlname"], "makeict")
         self.assertEqual(details["startDateTime"], "2031-05-06T19:00")
@@ -383,8 +395,10 @@ class MeetupPluginTest(PluginTestCase):
     def test_first_run_asks_for_the_callback_url(self) -> None:
         del self.saved[("plugin-Meetup", "token")]
         with (
-            mock.patch("builtins.input", return_value="https://cb.example.org/?code=1") as asked,
-            mock.patch("builtins.print") as printed,
+            unittest.mock.patch(
+                "builtins.input", return_value="https://cb.example.org/?code=1"
+            ) as asked,
+            unittest.mock.patch("builtins.print") as printed,
         ):
             self.plugin.authenticate_oauth()
         asked.assert_called_once()
@@ -434,7 +448,7 @@ class FakeCalendarService:
 
 
 def http_error(status):
-    response = mock.Mock(status=status, reason="nope")
+    response = unittest.mock.Mock(status=status, reason="nope")
     return HttpError(response, b"{}")
 
 
@@ -448,7 +462,9 @@ class GoogleCalendarPluginTest(PluginTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.service = FakeCalendarService()
-        patcher = mock.patch.object(google_calendar, "calendar_service", return_value=self.service)
+        patcher = unittest.mock.patch.object(
+            google_calendar, "calendar_service", return_value=self.service
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
         self.plugin = main.loaded_plugins["GoogleCalendar"]
@@ -505,7 +521,7 @@ class GoogleCalendarPluginTest(PluginTestCase):
 
     def test_refresh_resources_downloads_and_saves_rooms(self) -> None:
         listing = {"items": self.ROOMS[:2]}
-        directory = mock.Mock()
+        directory = unittest.mock.Mock()
         directory.resources.return_value.calendars.return_value.list.return_value = FakeRequest(
             listing
         )
@@ -516,9 +532,11 @@ class GoogleCalendarPluginTest(PluginTestCase):
             return "creds"
 
         with (
-            mock.patch.object(google_apps, "get_credentials", side_effect=get_credentials),
-            mock.patch.object(google_calendar.discovery, "build", return_value=directory) as build,
-            mock.patch.object(self.plugin, "save_setting") as save,
+            unittest.mock.patch.object(google_apps, "get_credentials", side_effect=get_credentials),
+            unittest.mock.patch.object(
+                google_calendar.discovery, "build", return_value=directory
+            ) as build,
+            unittest.mock.patch.object(self.plugin, "save_setting") as save,
         ):
             self.plugin.refresh_resources()
         build.assert_called_once_with("admin", "directory_v1", credentials="creds")
@@ -530,8 +548,10 @@ class GoogleCalendarPluginTest(PluginTestCase):
 
     def test_calendar_service_builds_with_google_credentials(self) -> None:
         with (
-            mock.patch.object(google_apps, "get_credentials", return_value="creds"),
-            mock.patch.object(google_calendar.discovery, "build", return_value="svc") as build,
+            unittest.mock.patch.object(google_apps, "get_credentials", return_value="creds"),
+            unittest.mock.patch.object(
+                google_calendar.discovery, "build", return_value="svc"
+            ) as build,
         ):
             self.assertEqual(REAL_CALENDAR_SERVICE(), "svc")
         build.assert_called_once_with("calendar", "v3", credentials="creds")
@@ -556,7 +576,9 @@ class GoogleAppsPluginTest(PluginTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.dir = Path(os.environ[google_apps.CREDENTIALS_DIR_ENV]) / self.id()
-        patcher = mock.patch.dict(os.environ, {google_apps.CREDENTIALS_DIR_ENV: str(self.dir)})
+        patcher = unittest.mock.patch.dict(
+            os.environ, {google_apps.CREDENTIALS_DIR_ENV: str(self.dir)}
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
         self.plugin = google_apps.load()
@@ -564,7 +586,7 @@ class GoogleAppsPluginTest(PluginTestCase):
     def test_paths_follow_the_environment(self) -> None:
         self.assertEqual(google_apps.client_secrets_file(), self.dir / "credentials.json")
         self.assertEqual(google_apps.token_file(), self.dir / "token.json")
-        with mock.patch.dict(os.environ, {}, clear=True):
+        with unittest.mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(google_apps.credentials_dir().name, "credentials")
 
     def test_valid_stored_token_is_used_and_passed_to_the_callback(self) -> None:
@@ -572,7 +594,7 @@ class GoogleAppsPluginTest(PluginTestCase):
         google_apps.token_file().write_text("{}", encoding="utf-8")
         creds = FakeCredentials()
         seen = []
-        with mock.patch.object(
+        with unittest.mock.patch.object(
             google_apps.Credentials, "from_authorized_user_file", return_value=creds
         ) as load:
             self.assertIs(google_apps.get_credentials(seen.append), creds)
@@ -583,7 +605,7 @@ class GoogleAppsPluginTest(PluginTestCase):
         self.dir.mkdir(parents=True)
         google_apps.token_file().write_text("{}", encoding="utf-8")
         creds = FakeCredentials(valid=False, expired=True)
-        with mock.patch.object(
+        with unittest.mock.patch.object(
             google_apps.Credentials, "from_authorized_user_file", return_value=creds
         ):
             self.assertIs(self.plugin._get_credentials(), creds)
@@ -592,9 +614,9 @@ class GoogleAppsPluginTest(PluginTestCase):
 
     def test_first_run_uses_the_consent_flow(self) -> None:
         creds = FakeCredentials()
-        flow = mock.Mock()
+        flow = unittest.mock.Mock()
         flow.run_local_server.return_value = creds
-        with mock.patch.object(
+        with unittest.mock.patch.object(
             google_apps.InstalledAppFlow, "from_client_secrets_file", return_value=flow
         ) as make_flow:
             self.plugin.prepare()
@@ -608,11 +630,13 @@ class GoogleAppsPluginTest(PluginTestCase):
     def test_reauthorize_deletes_the_stored_token_first(self) -> None:
         self.dir.mkdir(parents=True)
         google_apps.token_file().write_text("{}", encoding="utf-8")
-        flow = mock.Mock()
+        flow = unittest.mock.Mock()
         flow.run_local_server.return_value = FakeCredentials()
         with (
-            mock.patch.object(google_apps.Credentials, "from_authorized_user_file") as load,
-            mock.patch.object(
+            unittest.mock.patch.object(
+                google_apps.Credentials, "from_authorized_user_file"
+            ) as load,
+            unittest.mock.patch.object(
                 google_apps.InstalledAppFlow, "from_client_secrets_file", return_value=flow
             ),
         ):

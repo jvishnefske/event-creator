@@ -138,6 +138,7 @@ class BaseEventTemplate(BaseModel):
     image_file = db.Column(db.String(40), nullable=True, default="default.jpg")
 
     @declared_attr
+    @classmethod
     def tags(cls):
         resource_association = db.Table(
             f"{cls.__tablename__}_tags",
@@ -152,6 +153,7 @@ class BaseEventTemplate(BaseModel):
         )
 
     @declared_attr
+    @classmethod
     def resources(cls):
         resource_association = db.Table(
             f"{cls.__tablename__}_resources",
@@ -166,6 +168,7 @@ class BaseEventTemplate(BaseModel):
         )
 
     @declared_attr
+    @classmethod
     def platforms(cls):
         platform_association = db.Table(
             f"{cls.__tablename__}_platform",
@@ -183,6 +186,7 @@ class BaseEventTemplate(BaseModel):
     registration_limit = db.Column(db.Integer(), nullable=True)
 
     @declared_attr
+    @classmethod
     def prices(cls):
         price_association = db.Table(
             f"{cls.__tablename__}_price",
@@ -195,6 +199,7 @@ class BaseEventTemplate(BaseModel):
         return db.relationship(Price, secondary=price_association)
 
     @declared_attr
+    @classmethod
     def authorizations(cls):
         authorization_association = db.Table(
             f"{cls.__tablename__}_authorization",

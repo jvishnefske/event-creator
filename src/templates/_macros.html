@@ -59,10 +59,10 @@
     {{ field.label(class="form-control-label") }} 
       <div class="input-group">
       {% if field.errors %} 
-          {{ field(style='display:none', onchange=field.id + '_syncFields()') }}
+          {{ field(style='display:none', onchange='syncFileName(this)') }}
           <div id="{{ field.id + '_fn' }}" class="form-control form-control-sm is-invalid">{{ filename }}</div>
           {% else %} 
-          {{ field(style='display:none', onchange=field.id + '_syncFields()') }} 
+          {{ field(style='display:none', onchange='syncFileName(this)') }} 
           <span id="{{ field.id + '_fn' }}" class="form-control form-control-sm rounded-left">{{ filename }}</span>
           {% endif %}
           {% if filename%}
@@ -83,9 +83,9 @@
     </div>  
   </div>
   <script>
-    function {{ field.id }}_syncFields() {
-      var x = document.getElementById("{{ field.id }}").files[0].name;
-      document.getElementById("{{ field.id + '_fn' }}").innerHTML = x;
+    // Shows the chosen file's name in the box next to a hidden file input.
+    function syncFileName(input) {
+      document.getElementById(input.id + "_fn").textContent = input.files[0].name;
     }
   </script>
 {%- endmacro %}
