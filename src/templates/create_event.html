@@ -82,7 +82,6 @@
       document.getElementById("ts_name").value = name;
       document.getElementById("ts_indicator").value = "save_copy_template";
       document.getElementById("save_template").value = true;
-      var doc = document.getElementById("classForm");
       HTMLFormElement.prototype.submit.call(document.getElementById("classForm"));
     }
     
@@ -90,14 +89,12 @@
       document.getElementById("ts_name").value = name;
       document.getElementById("ts_indicator").value = "save_template";
       document.getElementById("save_template").value = true;
-      var doc = document.getElementById("classForm");
       HTMLFormElement.prototype.submit.call(document.getElementById("classForm"));
     }
 
     if (close_action == 'ok' && document.getElementById("dialog_mode").value == "delete") {
       document.getElementById("ts_name").value = name;
       document.getElementById("ts_indicator").value = "delete_template";
-      var doc = document.getElementById("classForm");
       HTMLFormElement.prototype.submit.call(document.getElementById("classForm"));
     }
 

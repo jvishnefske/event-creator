@@ -15,6 +15,7 @@ from flask import (
     url_for,
 )
 from flask_login import login_required
+from werkzeug.exceptions import BadRequest
 
 from event_sync import MissingExternalEventError, delete_event_everywhere, sync_event, sync_events
 from forms import EventForm
@@ -290,8 +291,8 @@ def return_data():
     try:
         start = parse_range_date(request.args.get("start", ""))
         end = parse_range_date(request.args.get("end", ""))
-    except ValueError:
-        abort(400)
+    except ValueError as err:
+        raise BadRequest() from err
     events = (
         Event.query.filter(Event.start_date >= start, Event.start_date <= end)
         .order_by(Event.start_date)

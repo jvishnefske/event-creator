@@ -3,7 +3,7 @@
 import importlib
 import json
 import unittest
-from unittest import mock
+import unittest.mock
 
 from app_env import main, models
 
@@ -24,7 +24,7 @@ def resources_setting(rooms):
             return json.dumps(rooms)
         return fallback
 
-    return mock.patch.object(populate_db.settings, "get", side_effect=get)
+    return unittest.mock.patch.object(populate_db.settings, "get", side_effect=get)
 
 
 class PopulateResourcesTest(unittest.TestCase):
@@ -58,7 +58,7 @@ class PopulateResourcesTest(unittest.TestCase):
 
     def test_no_resources_setting_adds_nothing(self) -> None:
         before = models.Resource.query.count()
-        with mock.patch.object(populate_db.settings, "get", return_value=""):
+        with unittest.mock.patch.object(populate_db.settings, "get", return_value=""):
             populate_db.populate_resources()
         self.assertEqual(models.Resource.query.count(), before)
 
@@ -68,9 +68,11 @@ class PopulateMainTest(unittest.TestCase):
         order = []
         names = ["populate_auths", "populate_platforms", "populate_resources"]
         names.append("create_default_template")
-        with mock.patch.object(populate_db, "upgrade", side_effect=lambda: order.append("upgrade")):
+        with unittest.mock.patch.object(
+            populate_db, "upgrade", side_effect=lambda: order.append("upgrade")
+        ):
             patches = [
-                mock.patch.object(populate_db, n, side_effect=lambda n=n: order.append(n))
+                unittest.mock.patch.object(populate_db, n, side_effect=lambda n=n: order.append(n))
                 for n in names
             ]
             for patch in patches:

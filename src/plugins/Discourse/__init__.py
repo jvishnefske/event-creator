@@ -71,7 +71,6 @@ class DiscoursePlugin(EventPlugin):
                 override_request_kwargs={"allow_redirects": True},
             )
             topic_id = topic["id"]
-            title = None
         except DiscourseClientError:
             # create the monthly topic if it doesn't exist
             monthly_topic_description = f"Event updates for {event.start_date.strftime('%B %Y')}"
@@ -110,7 +109,9 @@ class DiscoursePlugin(EventPlugin):
         try:
             discourse_api._delete(f"/posts/{post_id}.json")
             logger.info("Deleted %s from Discourse", event.id)
-            post = discourse_api.post_by_id(post_id=post_id)
+            # Look the post up again: if Discourse no longer serves it, fall back to the
+            # deprecated scheme below, which removes the topic too.
+            discourse_api.post_by_id(post_id=post_id)
         except DiscourseClientError:
             logger.warning("Could not delete %s from Discourse", event.id)
             logger.warning("Trying to delete using deprecated scheme")

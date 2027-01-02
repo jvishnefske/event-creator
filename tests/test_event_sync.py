@@ -3,7 +3,7 @@
 import datetime
 import importlib
 import unittest
-from unittest import mock
+import unittest.mock
 
 from app_env import main, models
 
@@ -16,19 +16,19 @@ db = main.db
 class FakePlatformPlugin:
     """Records what the sync asks a platform to do and answers like a plugin."""
 
-    def __init__(self, name, registration=False):
+    def __init__(self, name):
         self.name = name
-        self.registration = registration
         self.calls = []
         self.update_result = None
         self.counter = 0
 
-    def create_event(self, event):
+    def _next_ext_id(self, event):
         self.calls.append(("create", event.id))
         self.counter += 1
-        ext_id = f"{self.name}-{self.counter}"
-        if self.registration:
-            return (ext_id, f"https://{self.name}.example.org/{ext_id}", True)
+        return f"{self.name}-{self.counter}"
+
+    def create_event(self, event):
+        ext_id = self._next_ext_id(event)
         return (ext_id, f"https://{self.name}.example.org/{ext_id}")
 
     def update_event(self, event):
@@ -41,6 +41,14 @@ class FakePlatformPlugin:
         self.calls.append(("delete", event.id))
 
 
+class FakeRegistrationPlugin(FakePlatformPlugin):
+    """A platform that also takes registrations, so create_event reports that too."""
+
+    def create_event(self, event):
+        ext_id = self._next_ext_id(event)
+        return (ext_id, f"https://{self.name}.example.org/{ext_id}", True)
+
+
 def platforms(*names):
     return [models.Platform.query.filter_by(name=name).one() for name in names]
 
@@ -51,13 +59,13 @@ class EventSyncTest(unittest.TestCase):
         self.ctx.push()
         # Same priority order as the real plugins: WildApricot first, then Discourse ...
         self.fakes = {
-            "WildApricot": FakePlatformPlugin("WildApricot", registration=True),
+            "WildApricot": FakeRegistrationPlugin("WildApricot"),
             "Discourse": FakePlatformPlugin("Discourse"),
             "GoogleApps": FakePlatformPlugin("GoogleApps"),
             "GoogleCalendar": FakePlatformPlugin("GoogleCalendar"),
             "Meetup": FakePlatformPlugin("Meetup"),
         }
-        patcher = mock.patch.dict(event_sync.loaded_plugins, self.fakes)
+        patcher = unittest.mock.patch.dict(event_sync.loaded_plugins, self.fakes)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.event = models.Event(
